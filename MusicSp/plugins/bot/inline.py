@@ -21,8 +21,9 @@ async def inline_query_handler(client, query):
             return
     else:
         a = VideosSearch(text, limit=20)
-        result = (await a.next()).get("result")
-        for x in range(15):
+        res = await a.next()
+        result = (res or {}).get("result") or []
+        for x in range(min(15, len(result))):
             title = (result[x]["title"]).title()
             duration = result[x]["duration"]
             views = result[x]["viewCount"]["short"]

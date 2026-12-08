@@ -12,7 +12,8 @@
   <a href="https://github.com/DevloperSP/MusicSp/stargazers"><img src="https://img.shields.io/github/stars/DevloperSP/MusicSp?style=for-the-badge&color=2563EB" alt="GitHub Stars"></a>
   <a href="https://github.com/DevloperSP/MusicSp/network/members"><img src="https://img.shields.io/github/forks/DevloperSP/MusicSp?style=for-the-badge&color=3B82F6" alt="GitHub Forks"></a>
   <a href="https://github.com/DevloperSP/MusicSp/blob/main/LICENSE"><img src="https://img.shields.io/github/license/DevloperSP/MusicSp?style=for-the-badge&color=10B981" alt="License"></a>
-  <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.10%20%7C%203.12-F59E0B?style=for-the-badge&logo=python&logoColor=white" alt="Python"></a>
+  <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.10%20--%203.14-F59E0B?style=for-the-badge&logo=python&logoColor=white" alt="Python"></a>
+  <a href="https://ubuntu.com"><img src="https://img.shields.io/badge/Ubuntu-22.04%20%7C%2024.04%20%7C%2026.04-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Ubuntu"></a>
   <a href="https://t.me/Mecobots"><img src="https://img.shields.io/badge/Telegram-Community-06B6D4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Community"></a>
 </p>
 
@@ -34,8 +35,11 @@
 | :--- | :--- |
 | `/play <query/link>` | Stream audio in group voice chat. |
 | `/vplay <query/link>` | Stream HD video in group voice chat. |
+| `/iplay <query/link>` | Instant direct audio play (skips inline picker). |
+| `/ivplay <query/link>` | Instant direct HD video play (skips inline picker). |
 | `/cplay <query/link>` | Stream audio in linked channel voice chat. |
 | `/cvplay <query/link>` | Stream video in linked channel voice chat. |
+| `/ciplay` / `/civplay` | Instant audio/video play in linked channel VC. |
 | `/queue` | View the current queue of upcoming songs. |
 | `/playlist` | View or play your personal saved playlist. |
 | `/lyrics <song name>` | Search and fetch synchronized song lyrics. |
@@ -106,6 +110,8 @@
   <b><font color="#1E90FF" size="3">⚡ 𝑽𝒊𝒆𝒘 𝑽𝑷𝑺 𝑫𝒆𝒑𝒍𝒐𝒚𝒎𝒆𝒏𝒕 𝑪𝒐𝒎𝒎𝒂𝒏𝒅𝒔 (Click Here) ⚡</font></b>
 </summary>
 <br>
+
+> ✅ **Supported OS:** Ubuntu `22.04` / `24.04` / `26.04` (LTS) & Debian `11` / `12` / `13` (`Python 3.10 - 3.14` • `x86_64` & `ARM64`)
 
 #### 🔹 𝑺𝒕𝒆𝒑 𝟏: 𝑼𝒑𝒅𝒂𝒕𝒆 & 𝑼𝒑𝒈𝒓𝒂𝒅𝒆 𝑺𝒚𝒔𝒕𝒆𝒎
 ```bash

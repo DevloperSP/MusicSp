@@ -10,6 +10,7 @@ from MusicSp.core.call import DevSp
 from MusicSp.misc import db
 from MusicSp.utils.database import get_assistant, get_authuser_names, get_cmode
 from MusicSp.utils.decorators import ActualAdminCB, AdminActual, language
+from MusicSp.utils.decorators.play import _verified_assistant_chats
 from MusicSp.utils.formatters import alpha_to_int, get_readable_time
 from config import BANNED_USERS, adminlist, lyrical
 
@@ -33,7 +34,7 @@ async def reload_admin_cache(client, message: Message, _):
         async for user in app.get_chat_members(
             message.chat.id, filter=ChatMembersFilter.ADMINISTRATORS
         ):
-            if user.privileges.can_manage_video_chats:
+            if user.privileges and user.privileges.can_manage_video_chats:
                 adminlist[message.chat.id].append(user.user.id)
         authusers = await get_authuser_names(message.chat.id)
         for user in authusers:
@@ -50,7 +51,10 @@ async def reload_admin_cache(client, message: Message, _):
 @AdminActual
 async def restartbot(client, message: Message, _):
     mystic = await message.reply_text(_["reload_4"].format(app.mention))
-    await asyncio.sleep(1)
+    await asyncio.sleep(0.5)
+    for cid, uid in list(_verified_assistant_chats):
+        if cid == message.chat.id:
+            _verified_assistant_chats.discard((cid, uid))
     try:
         db[message.chat.id] = []
         await DevSp.stop_stream_force(message.chat.id)

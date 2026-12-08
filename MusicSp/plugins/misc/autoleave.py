@@ -1,13 +1,21 @@
 import asyncio
 from datetime import datetime
 from pyrogram.enums import ChatType
-from pytgcalls.exceptions import GroupCallNotFound
+from pytgcalls.exceptions import NoActiveGroupCall, NotInCallError
 import config
 from MusicSp import app
 from MusicSp.misc import db
 from MusicSp.core.call import DevSp, autoend, counter
 from MusicSp.utils.database import get_client, set_loop, is_active_chat, is_autoend, is_autoleave
 import logging
+
+
+def _schedule_bg(coro):
+    try:
+        asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        asyncio.get_event_loop().create_task(coro)
+
 
 async def auto_leave():
     while not await asyncio.sleep(900):
@@ -41,7 +49,7 @@ async def auto_leave():
             except Exception as e:
                 logging.error(f"Error processing dialogs: {e}")
 
-asyncio.create_task(auto_leave())
+_schedule_bg(auto_leave())
                     
 async def auto_end():
     global autoend, counter
@@ -51,20 +59,19 @@ async def auto_end():
             ender = await is_autoend()
             if not ender:
                 continue
-            chatss = autoend
+            chatss = list(autoend.keys())
             keys_to_remove = []
             nocall = False
             for chat_id in chatss:
                 try:
                     users = len(await DevSp.call_listeners(chat_id))
-                except GroupCallNotFound:
+                except (NoActiveGroupCall, NotInCallError):
                     users = 1
                     nocall = True
                 except Exception:
                     users = 100
-                timer = autoend.get(chat_id)
-                if users == 1:
-                    res = await set_loop(chat_id, 0)
+                if users <= 1:
+                    await set_loop(chat_id, 0)
                     keys_to_remove.append(chat_id)
                     try:
                         await db[chat_id][0]["mystic"].delete()
@@ -80,8 +87,8 @@ async def auto_end():
                     except Exception:
                         pass
             for chat_id in keys_to_remove:
-                del autoend[chat_id]
+                autoend.pop(chat_id, None)
         except Exception as e:
             logging.info(e)
 
-asyncio.create_task(auto_end())
+_schedule_bg(auto_end())

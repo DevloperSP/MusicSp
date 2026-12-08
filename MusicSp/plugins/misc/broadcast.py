@@ -217,7 +217,7 @@ async def auto_clean():
                     async for user in app.get_chat_members(
                         chat_id, filter=ChatMembersFilter.ADMINISTRATORS
                     ):
-                        if user.privileges.can_manage_video_chats:
+                        if user.privileges and user.privileges.can_manage_video_chats:
                             adminlist[chat_id].append(user.user.id)
                     authusers = await get_authuser_names(chat_id)
                     for user in authusers:
@@ -227,4 +227,7 @@ async def auto_clean():
             continue
 
 
-asyncio.create_task(auto_clean())
+try:
+    asyncio.get_running_loop().create_task(auto_clean())
+except RuntimeError:
+    asyncio.get_event_loop().create_task(auto_clean())

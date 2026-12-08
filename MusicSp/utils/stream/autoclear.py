@@ -9,7 +9,7 @@ async def auto_clean(popped):
         autoclean.remove(rem)
         count = autoclean.count(rem)
         if count == 0:
-            if "vid_" not in rem or "live_" not in rem or "index_" not in rem:
+            if all(tag not in str(rem) for tag in ("vid_", "live_", "index_")) and not str(rem).startswith("http"):
                 try:
                     os.remove(rem)
                 except:

@@ -25,6 +25,27 @@ from config import PLAYLIST_IMG_URL, SUPPORT_GROUP, adminlist
 from strings import get_string
 
 links = {}
+_verified_assistant_chats = set()
+
+INSTANT_PLAY_COMMANDS = {
+    "iplay",
+    "ivplay",
+    "ciplay",
+    "civplay",
+    "fplay",
+    "fvplay",
+    "cfplay",
+    "cfvplay",
+    "instantplay",
+    "fastplay",
+}
+
+
+async def _safe_delete(message):
+    try:
+        await message.delete()
+    except Exception:
+        pass
 
 
 def PlayWrapper(command):
@@ -50,12 +71,8 @@ def PlayWrapper(command):
                     text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={SUPPORT_GROUP}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
                     disable_web_page_preview=True,
                 )
-                
 
-        try:
-            await message.delete()
-        except:
-            pass
+        asyncio.create_task(_safe_delete(message))
 
         audio_telegram = (
             (message.reply_to_message.audio or message.reply_to_message.voice)
@@ -78,19 +95,22 @@ def PlayWrapper(command):
                     caption=_["play_18"],
                     reply_markup=InlineKeyboardMarkup(buttons),
                 )
-        if message.command[0][0] == "c":
+
+        cmd = message.command[0].lower()
+        if cmd.startswith("c"):
             chat_id = await get_cmode(message.chat.id)
             if chat_id is None:
                 return await message.reply_text(_["setting_7"])
             try:
                 chat = await app.get_chat(chat_id)
-            except:
+            except Exception:
                 return await message.reply_text(_["cplay_4"])
             channel = chat.title
         else:
             chat_id = message.chat.id
             channel = None
-        playmode = await get_playmode(message.chat.id)
+
+        playmode = "Direct" if cmd in INSTANT_PLAY_COMMANDS else await get_playmode(message.chat.id)
         playty = await get_playtype(message.chat.id)
         if playty != "Everyone":
             if message.from_user.id not in SUDOERS:
@@ -100,14 +120,13 @@ def PlayWrapper(command):
                 else:
                     if message.from_user.id not in admins:
                         return await message.reply_text(_["play_4"])
-        if message.command[0][0] == "v":
+
+        if cmd.startswith("v") or "vplay" in cmd or "-v" in (message.text or ""):
             video = True
         else:
-            if "-v" in message.text:
-                video = True
-            else:
-                video = True if message.command[0][1] == "v" else None
-        if message.command[0][-1] == "e":
+            video = None
+
+        if cmd.endswith("force"):
             if not await is_active_chat(chat_id):
                 return await message.reply_text(_["play_16"])
             fplay = True
@@ -116,70 +135,76 @@ def PlayWrapper(command):
 
         if not await is_active_chat(chat_id):
             userbot = await get_assistant(chat_id)
-            try:
+            if (chat_id, userbot.id) not in _verified_assistant_chats:
                 try:
-                    get = await app.get_chat_member(chat_id, userbot.id)
-                except ChatAdminRequired:
-                    return await message.reply_text(_["call_1"])
-                if (
-                    get.status == ChatMemberStatus.BANNED
-                    or get.status == ChatMemberStatus.RESTRICTED
-                ):
-                    return await message.reply_text(
-                        _["call_2"].format(
-                            app.mention, userbot.id, userbot.name, userbot.username
+                    try:
+                        get = await app.get_chat_member(chat_id, userbot.id)
+                    except ChatAdminRequired:
+                        return await message.reply_text(_["call_1"])
+                    if (
+                        get.status == ChatMemberStatus.BANNED
+                        or get.status == ChatMemberStatus.RESTRICTED
+                    ):
+                        return await message.reply_text(
+                            _["call_2"].format(
+                                app.mention, userbot.id, userbot.name, userbot.username
+                            )
                         )
-                    )
-            except UserNotParticipant:
-                if chat_id in links:
-                    invitelink = links[chat_id]
-                else:
-                    if message.chat.username:
-                        invitelink = message.chat.username
-                        try:
-                            await userbot.resolve_peer(invitelink)
-                        except:
-                            pass
+                    _verified_assistant_chats.add((chat_id, userbot.id))
+                except UserNotParticipant:
+                    if chat_id in links:
+                        invitelink = links[chat_id]
                     else:
+                        if message.chat.username:
+                            invitelink = message.chat.username
+                            try:
+                                await userbot.resolve_peer(invitelink)
+                            except Exception:
+                                pass
+                        else:
+                            try:
+                                invitelink = await app.export_chat_invite_link(chat_id)
+                            except ChatAdminRequired:
+                                return await message.reply_text(_["call_1"])
+                            except Exception as e:
+                                return await message.reply_text(
+                                    _["call_3"].format(app.mention, type(e).__name__)
+                                )
+
+                    if invitelink.startswith("https://t.me/+"):
+                        invitelink = invitelink.replace(
+                            "https://t.me/+", "https://t.me/joinchat/"
+                        )
+                    myu = await message.reply_text(_["call_4"].format(app.mention))
+                    try:
+                        await userbot.join_chat(invitelink)
+                    except InviteRequestSent:
                         try:
-                            invitelink = await app.export_chat_invite_link(chat_id)
-                        except ChatAdminRequired:
-                            return await message.reply_text(_["call_1"])
+                            await app.approve_chat_join_request(chat_id, userbot.id)
                         except Exception as e:
                             return await message.reply_text(
                                 _["call_3"].format(app.mention, type(e).__name__)
                             )
-
-                if invitelink.startswith("https://t.me/+"):
-                    invitelink = invitelink.replace(
-                        "https://t.me/+", "https://t.me/joinchat/"
-                    )
-                myu = await message.reply_text(_["call_4"].format(app.mention))
-                try:
-                    await asyncio.sleep(1)
-                    await userbot.join_chat(invitelink)
-                except InviteRequestSent:
-                    try:
-                        await app.approve_chat_join_request(chat_id, userbot.id)
+                        await asyncio.sleep(1.5)
+                        await myu.edit(_["call_5"].format(app.mention))
+                    except UserAlreadyParticipant:
+                        pass
                     except Exception as e:
                         return await message.reply_text(
                             _["call_3"].format(app.mention, type(e).__name__)
                         )
-                    await asyncio.sleep(3)
-                    await myu.edit(_["call_5"].format(app.mention))
-                except UserAlreadyParticipant:
-                    pass
-                except Exception as e:
-                    return await message.reply_text(
-                        _["call_3"].format(app.mention, type(e).__name__)
-                    )
 
-                links[chat_id] = invitelink
+                    links[chat_id] = invitelink
+                    _verified_assistant_chats.add((chat_id, userbot.id))
 
-                try:
-                    await userbot.resolve_peer(chat_id)
-                except:
-                    pass
+                    try:
+                        await userbot.resolve_peer(chat_id)
+                    except Exception:
+                        pass
+                    try:
+                        await myu.delete()
+                    except Exception:
+                        pass
 
         return await command(
             client,

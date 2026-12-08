@@ -2,6 +2,7 @@ import asyncio
 import os
 import shutil
 import socket
+import sys
 from datetime import datetime
 
 import urllib3
@@ -105,7 +106,7 @@ async def update_(client, message, _):
                 text=_["server_10"].format(err),
             )
     else:
-        os.system("pip3 install -r requirements.txt")
+        os.system(f"{sys.executable} -m pip install --prefer-binary -r requirements.txt")
         os.system(f"kill -9 {os.getpid()} && bash start")
         exit()
 

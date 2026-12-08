@@ -1,4 +1,13 @@
 #!/bin/bash
+set -o pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+	SUDO="sudo"
+fi
 
 pprint (){
 	cred='\033[0;31m'
@@ -7,29 +16,32 @@ pprint (){
 	cblue='\033[0;34m'
 	cpurple='\033[0;35m'
 	eval "export color='$cpurple'"
-	[ ! -z $2 ] && eval "export color=\"\$$2\""
-    printf "$color $1"
+	[ ! -z "$2" ] && eval "export color=\"\$$2\""
+    printf "$color %s" "$1"
 }
 
 color_reset(){ printf '\033[0;37m';}
 
 yesnoprompt(){
+	if [ ! -t 0 ]; then
+		return 0
+	fi
 	old_stty_cfg=$(stty -g)
 	stty raw -echo ; answer=$(head -c 1)
-	stty $old_stty_cfg
+	stty "$old_stty_cfg"
 	echo "$answer" | grep -iq "^y"
 }
 
 update() {
 	pprint "\n\nUpdating package list.. "
-	sudo apt update 2>&1 | grep "can be upgraded" &>/dev/null
-	if [ $? -eq 0 ]; then
+	$SUDO apt-get update -y &>>pypilog.txt
+	if apt list --upgradable 2>/dev/null | grep -q "upgradable"; then
 		pprint "UPDATE AVAILABLE" "cgreen"
 		pprint "\n\nDo you want to automatically upgrade (y/n)?"
 		if yesnoprompt; then
 			pprint "\n\nUpgrading packages.. "
-			sudo apt upgrade -y &>/dev/null &&
-			pprint "DONE!\n\n" "cgreen" || (pprint "FAIL.\n\n" "cred"; exit 1)
+			$SUDO DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" &>>pypilog.txt &&
+			pprint "DONE!\n\n" "cgreen" || pprint "SKIPPED (continuing)...\n\n" "cyellow"
 		else
 			echo
 		fi
@@ -39,51 +51,61 @@ update() {
 }
 
 packages(){
-	pprint "Installing system dependencies (python3-pip, python3-venv, python3-full, ffmpeg, git, tmux)... "
-	sudo apt-get update -y &>/dev/null
-	sudo apt-get install -y python3-pip python3-venv python3-full ffmpeg git tmux &>/dev/null &&
-	pprint "SUCCESS.\n\n" "cgreen" || (pprint "FAIL.\n\n" "cred"; exit 1)
+	pprint "Installing system dependencies (python3, pip, venv, ffmpeg, git, tmux)... "
+	$SUDO DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get update -y &>>pypilog.txt
+	$SUDO DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y python3 python3-pip python3-venv ffmpeg git tmux curl ca-certificates &>>pypilog.txt || {
+		pprint "FAIL.\n\n" "cred"
+		pprint "Check pypilog.txt for errors.\n" "cred"
+		exit 1
+	}
+	PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "")
+	if [ -n "$PY_VER" ]; then
+		$SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y "python${PY_VER}-venv" &>>pypilog.txt || true
+	fi
+	$SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y python3-full &>>pypilog.txt || true
+	pprint "SUCCESS.\n\n" "cgreen"
 }
 
 venv_setup(){
 	pprint "Setting up Python virtual environment (.venv)... "
-	if [ ! -f ".venv/bin/python" ]; then
+	if [ ! -f ".venv/bin/python" ] || ! .venv/bin/python -m pip --version &>/dev/null; then
 		rm -rf .venv
 		python3 -m venv .venv &>>pypilog.txt
 	fi
-	if [ -f ".venv/bin/python" ]; then
+	if [ -f ".venv/bin/python" ] && .venv/bin/python -m pip --version &>/dev/null; then
 		pprint "SUCCESS.\n\n" "cgreen"
 	else
 		pprint "FAIL.\n\n" "cred"
-		exit 1
-	fi
-}
-
-installation(){
-	pprint "\nInstalling py-tgcalls 0.9.7 into .venv...\n"
-	.venv/bin/python -c "import urllib.request, zipfile, io, sys; url='https://files.pythonhosted.org/packages/13/2d/b6c556e815f185075eeb747b1f89e8c6198b442010eeecc7e99ccc9d17d3/py_tgcalls-0.9.7-cp311-cp311-manylinux2014_x86_64.whl'; data = urllib.request.urlopen(url).read(); z = zipfile.ZipFile(io.BytesIO(data)); sp = [p for p in sys.path if 'site-packages' in p][0]; z.extractall(sp)" &>>pypilog.txt
-
-	pprint "\nUpgrading pip and installing Python dependencies into .venv...\n"
-	.venv/bin/python -m pip install -U pip &>>pypilog.txt
-	.venv/bin/python -m pip install -U -r requirements.txt &>>pypilog.txt
-	.venv/bin/python -m pip install tgcrypto &>>pypilog.txt || true
-
-	if .venv/bin/python -c "import MusicSp" &>/dev/null; then
-		pprint "DONE.\n" "cgreen"
-		return 0
-	else
-		pprint "FAIL.\n" "cred"
 		pprint "Check pypilog.txt for errors.\n" "cred"
 		exit 1
 	fi
 }
 
-clear
-pprint "Welcome to MusicSp Setup Installer\n\n"
+installation(){
+	pprint "\nUpgrading pip and installing Python dependencies (PyTgCalls, NTgCalls, Kurigram, Kuricrypt, uvloop) into .venv...\n"
+	.venv/bin/python -m pip install --prefer-binary -U pip setuptools wheel &>>pypilog.txt
+	.venv/bin/python -m pip install --prefer-binary -U -r requirements.txt &>>pypilog.txt
+
+	if .venv/bin/python -c "import pyrogram, kuricrypt, pytgcalls, ntgcalls, motor, aiohttp, py_yt, PIL, psutil, yt_dlp, dotenv, yaml, MusicSp" &>>pypilog.txt; then
+		pprint "DONE.\n" "cgreen"
+		return 0
+	else
+		pprint "FAIL.\n" "cred"
+		pprint "Check pypilog.txt for errors.\n" "cred"
+		tail -n 25 pypilog.txt
+		exit 1
+	fi
+}
+
+clear 2>/dev/null || true
+: > pypilog.txt
+pprint "Welcome to MusicSp Setup Installer (Ubuntu 22.04 / 24.04 / 26.04 Ready)\n\n"
 pprint "If you see any error during Installation Process, Please refer to: pypilog.txt"
 sleep 1
-pprint "\n\nScript needs sudo privileges in order to update & install packages.\n"
-sudo test
+if [ -n "$SUDO" ]; then
+	pprint "\n\nScript needs sudo privileges in order to update & install packages.\n"
+	$SUDO -v
+fi
 
 update
 packages
@@ -91,7 +113,7 @@ venv_setup
 installation
 pprint "\n\nMusicSp Installation Completed !" "cgreen"
 sleep 1
-clear
+clear 2>/dev/null || true
 
 if [ ! -f .env ]; then
 	pprint "\nEnter Your Values Below\n\n\n"
@@ -112,7 +134,7 @@ MONGO_DB_URI = $mongo_db
 LOG_GROUP_ID = $logger
 STRING_SESSION = $string_session
 OWNER_ID = $ownid""" > .env
-	clear
+	clear 2>/dev/null || true
 	pprint "\n\nThanks for using MusicSp installer, your vars have been saved successfully ! \nIf you wanna add more variables add them in your env by : vi .env"
 else
 	pprint "\n.env file already exists. Skipping variable prompts."

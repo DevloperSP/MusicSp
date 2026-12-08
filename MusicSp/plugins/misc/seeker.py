@@ -21,4 +21,7 @@ async def timer():
             db[chat_id][0]["played"] += 1
 
 
-asyncio.create_task(timer())
+try:
+    asyncio.get_running_loop().create_task(timer())
+except RuntimeError:
+    asyncio.get_event_loop().create_task(timer())

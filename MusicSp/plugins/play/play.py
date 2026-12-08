@@ -1,3 +1,4 @@
+import asyncio
 import random
 import string
 
@@ -26,8 +27,29 @@ from config import BANNED_USERS, lyrical
 
 
 @app.on_message(
-   filters.command(["play", "vplay", "cplay", "cvplay", "playforce", "vplayforce", "cplayforce", "cvplayforce"] ,prefixes=["/", "!", "%", ",", "", ".", "@", "#"])
-            
+    filters.command(
+        [
+            "play",
+            "vplay",
+            "cplay",
+            "cvplay",
+            "playforce",
+            "vplayforce",
+            "cplayforce",
+            "cvplayforce",
+            "iplay",
+            "ivplay",
+            "ciplay",
+            "civplay",
+            "fplay",
+            "fvplay",
+            "cfplay",
+            "cfvplay",
+            "instantplay",
+            "fastplay",
+        ],
+        prefixes=["/", "!", "%", ",", "", ".", "@", "#"],
+    )
     & filters.group
     & ~BANNED_USERS
 )
@@ -44,9 +66,6 @@ async def play_commnd(
     url,
     fplay,
 ):
-    mystic = await message.reply_text(
-        _["play_2"].format(channel) if channel else _["play_1"]
-    )
     plist_id = None
     slider = None
     plist_type = None
@@ -63,7 +82,32 @@ async def play_commnd(
         if message.reply_to_message
         else None
     )
-    if audio_telegram:
+
+    if not audio_telegram and not video_telegram and not url and len(message.command) >= 2:
+        slider = True
+        query = message.text.split(None, 1)[1]
+        if "-v" in query:
+            query = query.replace("-v", "").strip()
+        mystic, track_res = await asyncio.gather(
+            message.reply_text(_["play_2"].format(channel) if channel else _["play_1"]),
+            YouTube.track(query),
+            return_exceptions=True,
+        )
+        if isinstance(mystic, Exception):
+            return
+        if isinstance(track_res, Exception) or not track_res or not track_res[1]:
+            return await mystic.edit_text(_["play_3"])
+        details, track_id = track_res
+        streamtype = "youtube"
+        img = details["thumb"]
+        cap = _["play_10"].format(details["title"], details["duration_min"])
+    else:
+        mystic = await message.reply_text(
+            _["play_2"].format(channel) if channel else _["play_1"]
+        )
+    if slider is not None:
+        pass
+    elif audio_telegram:
         if audio_telegram.file_size > 104857600:
             return await mystic.edit_text(_["play_5"])
         duration_min = seconds_to_min(audio_telegram.duration)

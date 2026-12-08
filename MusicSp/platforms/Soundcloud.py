@@ -1,3 +1,4 @@
+import asyncio
 from os import path
 
 from yt_dlp import YoutubeDL
@@ -13,19 +14,21 @@ class SoundAPI:
             "retries": 3,
             "nooverwrites": False,
             "continuedl": True,
+            "quiet": True,
+            "no_warnings": True,
         }
 
     async def valid(self, link: str):
-        if "soundcloud" in link:
-            return True
-        else:
-            return False
+        return "soundcloud" in link
 
     async def download(self, url):
-        d = YoutubeDL(self.opts)
+        def _dl():
+            with YoutubeDL(self.opts) as d:
+                return d.extract_info(url)
+
         try:
-            info = d.extract_info(url)
-        except:
+            info = await asyncio.get_running_loop().run_in_executor(None, _dl)
+        except Exception:
             return False
         xyz = path.join("downloads", f"{info['id']}.{info['ext']}")
         duration_min = seconds_to_min(info["duration"])

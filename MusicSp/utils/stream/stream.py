@@ -1,3 +1,4 @@
+import asyncio
 import os
 from random import randint
 from typing import Union
@@ -73,21 +74,28 @@ async def stream(
                 if not forceplay:
                     db[chat_id] = []
                 status = True if video else None
+                thumb_task = asyncio.create_task(gen_thumb(vidid, thumbnail))
                 try:
                     file_path, direct = await YouTube.download(
                         vidid, mystic, video=status, videoid=True
                     )
                 except Exception:
+                    thumb_task.cancel()
                     raise AssistantErr(_["play_14"])
                 if not file_path:
+                    thumb_task.cancel()
                     raise AssistantErr(_["play_14"])
-                await DevSp.join_call(
-                    chat_id,
-                    original_chat_id,
-                    file_path,
-                    video=status,
-                    image=thumbnail,
-                )
+                try:
+                    await DevSp.join_call(
+                        chat_id,
+                        original_chat_id,
+                        file_path,
+                        video=status,
+                        image=thumbnail,
+                    )
+                except Exception:
+                    thumb_task.cancel()
+                    raise
                 await put_queue(
                     chat_id,
                     original_chat_id,
@@ -100,7 +108,7 @@ async def stream(
                     "video" if video else "audio",
                     forceplay=forceplay,
                 )
-                img = await gen_thumb(vidid)
+                img = await thumb_task
                 button = stream_markup(_, chat_id)
                 run = await app.send_photo(
                     original_chat_id,
@@ -118,13 +126,23 @@ async def stream(
         if count == 0:
             return
         else:
+            if len(db.get(chat_id, [])) > 1 and "vid_" in str(db[chat_id][1].get("file", "")):
+                asyncio.create_task(
+                    YouTube.prefetch(
+                        db[chat_id][1]["vidid"],
+                        video=(str(db[chat_id][1].get("streamtype", "")) == "video"),
+                    )
+                )
             link = await DevSpBin(msg)
             lines = msg.count("\n")
             if lines >= 17:
                 car = os.linesep.join(msg.split(os.linesep)[:17])
             else:
                 car = msg
-            carbon = await Carbon.generate(car, randint(100, 10000000))
+            try:
+                carbon = await Carbon.generate(car, randint(100, 10000000))
+            except Exception:
+                carbon = config.PLAYLIST_IMG_URL
             upl = close_markup(_)
             return await app.send_photo(
                 original_chat_id,
@@ -139,23 +157,29 @@ async def stream(
         duration_min = result["duration_min"]
         thumbnail = result["thumb"]
         status = True if video else None
-    
+
         current_queue = db.get(chat_id)
 
-        
         if current_queue is not None and len(current_queue) >= 10:
             return await app.send_message(original_chat_id, "You can't add more than 10 songs to the queue.")
+
+        is_active = await is_active_chat(chat_id)
+        thumb_task = None if is_active else asyncio.create_task(gen_thumb(vidid, thumbnail))
 
         try:
             file_path, direct = await YouTube.download(
                 vidid, mystic, videoid=True, video=status
             )
         except Exception:
+            if thumb_task:
+                thumb_task.cancel()
             raise AssistantErr(_["play_14"])
         if not file_path:
+            if thumb_task:
+                thumb_task.cancel()
             raise AssistantErr(_["play_14"])
 
-        if await is_active_chat(chat_id):
+        if is_active:
             await put_queue(
                 chat_id,
                 original_chat_id,
@@ -177,13 +201,18 @@ async def stream(
         else:
             if not forceplay:
                 db[chat_id] = []
-            await DevSp.join_call(
-                chat_id,
-                original_chat_id,
-                file_path,
-                video=status,
-                image=thumbnail,
-            )
+            try:
+                await DevSp.join_call(
+                    chat_id,
+                    original_chat_id,
+                    file_path,
+                    video=status,
+                    image=thumbnail,
+                )
+            except Exception:
+                if thumb_task:
+                    thumb_task.cancel()
+                raise
             await put_queue(
                 chat_id,
                 original_chat_id,
@@ -196,7 +225,7 @@ async def stream(
                 "video" if video else "audio",
                 forceplay=forceplay,
             )
-            img = await gen_thumb(vidid)
+            img = await thumb_task if thumb_task else await gen_thumb(vidid, thumbnail)
             button = stream_markup(_, chat_id)
             run = await app.send_photo(
                 original_chat_id,

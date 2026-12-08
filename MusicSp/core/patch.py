@@ -1,11 +1,17 @@
-import json
 from typing import Callable, Dict
+
 
 def apply_patches():
     try:
+        import pytgcalls
+
+        # Only patch legacy PyTgCalls 0.x; PyTgCalls 2.x/3.x natively handles UpdateGroupCall
+        version = str(getattr(pytgcalls, "__version__", ""))
+        if not version.startswith("0."):
+            return
+
         import pyrogram
         from pyrogram import Client
-        from pyrogram.raw.base import InputPeer
         from pyrogram.raw.types import (
             Channel,
             ChannelForbidden,
@@ -20,7 +26,6 @@ def apply_patches():
             PeerChat,
             UpdateChannel,
             UpdateGroupCall,
-            UpdateGroupCallConnection,
             UpdateGroupCallParticipants,
             UpdateNewChannelMessage,
             UpdateNewMessage,
@@ -64,14 +69,13 @@ def apply_patches():
                                 participant.raise_hand_rating,
                                 participant.left,
                             )
-                            if result is not None:
-                                if "PARTICIPANTS_HANDLER" in self._handler:
-                                    await self._handler["PARTICIPANTS_HANDLER"](
-                                        self._cache.get_chat_id(update.call.id),
-                                        result,
-                                        participant.just_joined,
-                                        participant.left,
-                                    )
+                            if result is not None and "PARTICIPANTS_HANDLER" in self._handler:
+                                await self._handler["PARTICIPANTS_HANDLER"](
+                                    self._cache.get_chat_id(update.call.id),
+                                    result,
+                                    participant.just_joined,
+                                    participant.left,
+                                )
                     if isinstance(update, UpdateGroupCall):
                         raw_chat_id = getattr(update, "chat_id", None)
                         if raw_chat_id is not None and isinstance(data2, dict) and raw_chat_id in data2:
@@ -82,15 +86,14 @@ def apply_patches():
                             chat_id = None
 
                         if chat_id is not None:
-                            if isinstance(update.call, GroupCall):
-                                if getattr(update.call, "schedule_date", None) is None:
-                                    self._cache.set_cache(
-                                        chat_id,
-                                        InputGroupCall(
-                                            access_hash=update.call.access_hash,
-                                            id=update.call.id,
-                                        ),
-                                    )
+                            if isinstance(update.call, GroupCall) and getattr(update.call, "schedule_date", None) is None:
+                                self._cache.set_cache(
+                                    chat_id,
+                                    InputGroupCall(
+                                        access_hash=update.call.access_hash,
+                                        id=update.call.id,
+                                    ),
+                                )
                             if isinstance(update.call, GroupCallDiscarded):
                                 self._cache.drop_cache(chat_id)
                                 if "CLOSED_HANDLER" in self._handler:
@@ -132,5 +135,6 @@ def apply_patches():
         PyrogramClient._is_sp_patched = True
     except Exception:
         pass
+
 
 apply_patches()

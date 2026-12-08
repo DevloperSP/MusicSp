@@ -52,15 +52,20 @@ async def start_pm(client, message: Message, _):
             query = (str(name)).replace("info_", "", 1)
             query = f"https://www.youtube.com/watch?v={query}"
             results = VideosSearch(query, limit=1)
-            for result in (await results.next())["result"]:
-                title = result["title"]
-                duration = result["duration"]
-                views = result["viewCount"]["short"]
-                thumbnail = result["thumbnails"][0]["url"].split("?")[0]
-                channellink = result["channel"]["link"]
-                channel = result["channel"]["name"]
-                link = result["link"]
-                published = result["publishedTime"]
+            res = await results.next()
+            items = (res or {}).get("result") or []
+            if not items:
+                return await m.edit_text("Track information not found.")
+            result = items[0]
+            title = result.get("title", "")
+            duration = result.get("duration", "0:00")
+            views = (result.get("viewCount") or {}).get("short", "0")
+            thumbnails = result.get("thumbnails") or []
+            thumbnail = thumbnails[0]["url"].split("?")[0] if thumbnails else config.START_IMG_URL
+            channellink = (result.get("channel") or {}).get("link", config.SUPPORT_GROUP)
+            channel = (result.get("channel") or {}).get("name", "YouTube")
+            link = result.get("link", query)
+            published = result.get("publishedTime", "Unknown")
             searched_text = _["start_6"].format(
                 title, duration, views, published, channellink, channel, app.mention
             )

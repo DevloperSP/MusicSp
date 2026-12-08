@@ -16,6 +16,7 @@ class Userbot(Client):
             api_hash=config.API_HASH,
             session_string=str(config.STRING1),
             no_updates=True,
+            in_memory=True,
         )
         self.two = Client(
             name="DevSpAss2",
@@ -23,6 +24,7 @@ class Userbot(Client):
             api_hash=config.API_HASH,
             session_string=str(config.STRING2),
             no_updates=True,
+            in_memory=True,
         )
         self.three = Client(
             name="DevSpAss3",
@@ -30,6 +32,7 @@ class Userbot(Client):
             api_hash=config.API_HASH,
             session_string=str(config.STRING3),
             no_updates=True,
+            in_memory=True,
         )
         self.four = Client(
             name="DevSpAss4",
@@ -37,6 +40,7 @@ class Userbot(Client):
             api_hash=config.API_HASH,
             session_string=str(config.STRING4),
             no_updates=True,
+            in_memory=True,
         )
         self.five = Client(
             name="DevSpAss5",
@@ -44,6 +48,7 @@ class Userbot(Client):
             api_hash=config.API_HASH,
             session_string=str(config.STRING5),
             no_updates=True,
+            in_memory=True,
         )
 
     async def start(self):

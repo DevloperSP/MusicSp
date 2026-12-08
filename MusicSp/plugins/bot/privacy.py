@@ -4,16 +4,15 @@ from pyrogram.enums import ParseMode
 from MusicSp import app
 import config
 
-TEXT = f"""
-🔒 **Privacy Policy for {app.mention} !**
-
-Your privacy is important to us. To learn more about how we collect, use, and protect your data, please review our Privacy Policy here: [Privacy Policy]({config.PRIVACY_LINK}).
-
-If you have any questions or concerns, feel free to reach out to our [support team](https://t.me/NexGenSpam).
-"""
-
 @app.on_message(filters.command("privacy"))
 async def privacy(client, message: Message):
+    bot_name = getattr(app, "mention", "MusicSp")
+    text = (
+        f"🔒 <b>Privacy Policy for {bot_name} !</b>\n\n"
+        f"Your privacy is important to us. To learn more about how we collect, use, and protect your data, "
+        f'please review our Privacy Policy here: <a href="{config.PRIVACY_LINK}">Privacy Policy</a>.\n\n'
+        f'If you have any questions or concerns, feel free to reach out to our <a href="{config.SUPPORT_GROUP}">support team</a>.'
+    )
     keyboard = InlineKeyboardMarkup(
         [
             [
@@ -24,9 +23,9 @@ async def privacy(client, message: Message):
         ]
     )
     await message.reply_text(
-        TEXT, 
-        reply_markup=keyboard, 
-        parse_mode=ParseMode.MARKDOWN, 
-        disable_web_page_preview=True
+        text,
+        reply_markup=keyboard,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
     )
 

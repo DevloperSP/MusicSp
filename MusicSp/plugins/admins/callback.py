@@ -252,15 +252,13 @@ async def del_back_playlist(client, CallbackQuery, _):
                     videoid=True,
                     video=status,
                 )
-            except:
+            except Exception:
+                file_path = None
+            if not file_path:
                 return await mystic.edit_text(_["call_6"])
             try:
-                image = await YouTube.thumbnail(videoid, True)
-            except:
-                image = None
-            try:
-                await DevSp.skip_stream(chat_id, file_path, video=status, image=image)
-            except:
+                await DevSp.skip_stream(chat_id, file_path, video=status)
+            except Exception:
                 return await mystic.edit_text(_["call_6"])
             button = stream_markup(_, chat_id)
             img = await gen_thumb(videoid)
@@ -394,4 +392,7 @@ async def markup_timer():
                 continue
 
 
-asyncio.create_task(markup_timer())
+try:
+    asyncio.get_running_loop().create_task(markup_timer())
+except RuntimeError:
+    asyncio.get_event_loop().create_task(markup_timer())

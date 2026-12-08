@@ -26,24 +26,31 @@ class RessoAPI:
                     return False
                 html = await response.text()
         soup = BeautifulSoup(html, "html.parser")
+        title = None
+        des = ""
         for tag in soup.find_all("meta"):
             if tag.get("property", None) == "og:title":
                 title = tag.get("content", None)
             if tag.get("property", None) == "og:description":
-                des = tag.get("content", None)
+                des = tag.get("content", None) or ""
                 try:
                     des = des.split("·")[0]
-                except:
+                except Exception:
                     pass
-        if des == "":
-            return
+        if not title or des == "":
+            return False
         results = VideosSearch(title, limit=1)
-        for result in (await results.next())["result"]:
-            title = result["title"]
-            ytlink = result["link"]
-            vidid = result["id"]
-            duration_min = result["duration"]
-            thumbnail = result["thumbnails"][0]["url"].split("?")[0]
+        res = await results.next()
+        items = (res or {}).get("result") or []
+        if not items:
+            return False
+        result = items[0]
+        title = result.get("title", "")
+        ytlink = result.get("link", "")
+        vidid = result.get("id", "")
+        duration_min = result.get("duration", "0:00")
+        thumbnails = result.get("thumbnails") or []
+        thumbnail = thumbnails[0]["url"].split("?")[0] if thumbnails else ""
         track_details = {
             "title": title,
             "link": ytlink,

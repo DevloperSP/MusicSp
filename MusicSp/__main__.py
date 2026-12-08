@@ -60,7 +60,10 @@ async def init():
     await userbot.start()
     await DevSp.start()
     try:
-        await DevSp.stream_call("https://te.legra.ph/file/29f784eb49d230ab62e9e.mp4")
+        await asyncio.wait_for(
+            DevSp.stream_call("https://te.legra.ph/file/29f784eb49d230ab62e9e.mp4"),
+            timeout=6,
+        )
     except NoActiveGroupCall:
         LOGGER("MusicSp").warning(
             "Videochat not active in log group. Bot is ready to join group voice chats on command."
