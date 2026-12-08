@@ -1,3 +1,4 @@
+import os
 import socket
 import time
 
@@ -19,7 +20,7 @@ _boot_ = time.time()
 
 
 def is_heroku():
-    return "heroku" in socket.getfqdn()
+    return bool(os.getenv("DYNO")) or "heroku" in socket.gethostname().lower()
 
 
 XCB = [

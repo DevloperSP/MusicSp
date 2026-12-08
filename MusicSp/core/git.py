@@ -90,7 +90,7 @@ def git():
             except BaseException:
                 pass
             nrs = repo.remote("origin")
-            nrs.fetch(branch)
+            nrs.fetch(branch, depth=1)
             try:
                 nrs.pull(branch)
             except GitCommandError:

@@ -20,12 +20,13 @@ from MusicSp.utils.database import (
 )
 from MusicSp.utils.decorators.language import language
 from MusicSp.utils.pastebin import DevSpBin
+from MusicSp.utils.process_lock import release_instance_lock
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 async def is_heroku():
-    return "heroku" in socket.getfqdn()
+    return bool(os.getenv("DYNO")) or "heroku" in socket.gethostname().lower()
 
 
 @app.on_message(filters.command(["getlog", "logs", "getlogs"]) & SUDOERS)
@@ -106,9 +107,9 @@ async def update_(client, message, _):
                 text=_["server_10"].format(err),
             )
     else:
-        os.system(f"{sys.executable} -m pip install --prefer-binary -r requirements.txt")
-        os.system(f"kill -9 {os.getpid()} && bash start")
-        exit()
+        os.system(f"{sys.executable} -m pip install --prefer-binary -U -r requirements.txt")
+        release_instance_lock()
+        os.execv(sys.executable, [sys.executable, "-m", "MusicSp"])
 
 
 @app.on_message(filters.command(["restart"]) & SUDOERS)
@@ -135,4 +136,5 @@ async def restart_(_, message):
     await response.edit_text(
         "» ʀᴇsᴛᴀʀᴛ ᴘʀᴏᴄᴇss sᴛᴀʀᴛᴇᴅ, ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ ғᴏʀ ғᴇᴡ sᴇᴄᴏɴᴅs ᴜɴᴛɪʟ ᴛʜᴇ ʙᴏᴛ sᴛᴀʀᴛs..."
     )
-    os.system(f"kill -9 {os.getpid()} && bash start")
+    release_instance_lock()
+    os.execv(sys.executable, [sys.executable, "-m", "MusicSp"])

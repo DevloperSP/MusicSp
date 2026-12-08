@@ -1,6 +1,7 @@
 import asyncio
 
 from pyrogram import filters
+from pyrogram.errors import FloodWait
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from MusicSp import YouTube, app
@@ -349,9 +350,10 @@ async def del_back_playlist(client, CallbackQuery, _):
 
 
 async def markup_timer():
+    last_played = {}
     while not await asyncio.sleep(7):
         active_chats = await get_active_chats()
-        for chat_id in active_chats:
+        for chat_id in list(active_chats):
             try:
                 if not await is_music_playing(chat_id):
                     continue
@@ -359,36 +361,41 @@ async def markup_timer():
                 if not playing:
                     continue
                 duration_seconds = int(playing[0]["seconds"])
-                if duration_seconds == 0:
+                if duration_seconds <= 0:
                     continue
-                try:
-                    mystic = playing[0]["mystic"]
-                except:
+                played_now = int(playing[0].get("played", 0))
+                if last_played.get(chat_id) == (id(playing[0]), played_now):
+                    continue
+                mystic = playing[0].get("mystic")
+                if not mystic:
                     continue
                 try:
                     check = checker[chat_id][mystic.id]
                     if check is False:
                         continue
-                except:
+                except Exception:
                     pass
                 try:
                     language = await get_lang(chat_id)
                     _ = get_string(language)
-                except:
+                except Exception:
                     _ = get_string("en")
                 try:
                     buttons = stream_markup_timer(
                         _,
                         chat_id,
-                        seconds_to_min(playing[0]["played"]),
+                        seconds_to_min(played_now),
                         playing[0]["dur"],
                     )
                     await mystic.edit_reply_markup(
                         reply_markup=InlineKeyboardMarkup(buttons)
                     )
-                except:
+                    last_played[chat_id] = (id(playing[0]), played_now)
+                except FloodWait as fw:
+                    await asyncio.sleep(min(int(fw.value), 30))
+                except Exception:
                     continue
-            except:
+            except Exception:
                 continue
 
 

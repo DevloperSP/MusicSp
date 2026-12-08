@@ -113,6 +113,11 @@
 
 > ✅ **Supported OS:** Ubuntu `22.04` / `24.04` / `26.04` (LTS) & Debian `11` / `12` / `13` (`Python 3.10 - 3.14` • `x86_64` & `ARM64`)
 
+#### ⚡ 𝑶𝒏𝒆-𝑪𝒐𝒎𝒎𝒂𝒏𝒅 𝑭𝒓𝒆𝒔𝒉 𝑽𝑷𝑺 𝑰𝒏𝒔𝒕𝒂𝒍𝒍 (Recommended)
+```bash
+git clone https://github.com/DevloperSP/MusicSp && cd MusicSp && bash setup
+```
+
 #### 🔹 𝑺𝒕𝒆𝒑 𝟏: 𝑼𝒑𝒅𝒂𝒕𝒆 & 𝑼𝒑𝒈𝒓𝒂𝒅𝒆 𝑺𝒚𝒔𝒕𝒆𝒎
 ```bash
 sudo apt-get update && sudo apt-get upgrade -y

@@ -4,140 +4,317 @@ set -o pipefail
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
 
+LOG_FILE="pypilog.txt"
+: > "$LOG_FILE"
+
+AUTO_MODE=0
+START_AFTER=0
+SKIP_UPGRADE=0
+for arg in "$@"; do
+    case "$arg" in
+        --auto|--yes|-y) AUTO_MODE=1 ;;
+        --start) START_AFTER=1 ;;
+        --skip-upgrade) SKIP_UPGRADE=1 ;;
+    esac
+done
+
+if [ ! -t 0 ]; then
+    AUTO_MODE=1
+fi
+
 SUDO=""
 if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-	SUDO="sudo"
+    SUDO="sudo"
+fi
+
+ARCH="$(uname -m)"
+OS_ID="linux"
+OS_VER=""
+if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    OS_ID="${ID:-linux}"
+    OS_VER="${VERSION_ID:-}"
 fi
 
 pprint (){
-	cred='\033[0;31m'
-	cgreen='\033[0;32m'
-	cyellow='\033[0;33m'
-	cblue='\033[0;34m'
-	cpurple='\033[0;35m'
-	eval "export color='$cpurple'"
-	[ ! -z "$2" ] && eval "export color=\"\$$2\""
-    printf "$color %s" "$1"
+    cred='\033[0;31m'
+    cgreen='\033[0;32m'
+    cyellow='\033[0;33m'
+    cblue='\033[0;34m'
+    cpurple='\033[0;35m'
+    color="$cpurple"
+    case "${2:-}" in
+        cred) color="$cred" ;;
+        cgreen) color="$cgreen" ;;
+        cyellow) color="$cyellow" ;;
+        cblue) color="$cblue" ;;
+        cpurple) color="$cpurple" ;;
+    esac
+    printf "%b%b\033[0m" "$color" "$1"
 }
 
-color_reset(){ printf '\033[0;37m';}
+color_reset(){ printf '\033[0m'; }
 
 yesnoprompt(){
-	if [ ! -t 0 ]; then
-		return 0
-	fi
-	old_stty_cfg=$(stty -g)
-	stty raw -echo ; answer=$(head -c 1)
-	stty "$old_stty_cfg"
-	echo "$answer" | grep -iq "^y"
+    if [ "$AUTO_MODE" -eq 1 ]; then
+        return 1
+    fi
+    old_stty_cfg=$(stty -g 2>/dev/null || true)
+    stty raw -echo 2>/dev/null || true
+    answer=$(head -c 1)
+    [ -n "$old_stty_cfg" ] && stty "$old_stty_cfg" 2>/dev/null || true
+    echo "$answer" | grep -iq "^y"
+}
+
+wait_apt_lock() {
+    local waited=0
+    while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1; do
+        if [ "$waited" -ge 60 ]; then
+            break
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+apt_retry() {
+    local attempt=1
+    while [ "$attempt" -le 3 ]; do
+        wait_apt_lock
+        if $SUDO env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a "$@" &>>"$LOG_FILE"; then
+            return 0
+        fi
+        attempt=$((attempt + 1))
+        sleep 3
+    done
+    return 1
 }
 
 update() {
-	pprint "\n\nUpdating package list.. "
-	$SUDO apt-get update -y &>>pypilog.txt
-	if apt list --upgradable 2>/dev/null | grep -q "upgradable"; then
-		pprint "UPDATE AVAILABLE" "cgreen"
-		pprint "\n\nDo you want to automatically upgrade (y/n)?"
-		if yesnoprompt; then
-			pprint "\n\nUpgrading packages.. "
-			$SUDO DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" &>>pypilog.txt &&
-			pprint "DONE!\n\n" "cgreen" || pprint "SKIPPED (continuing)...\n\n" "cyellow"
-		else
-			echo
-		fi
-	else
-		pprint "ALREADY UP TO DATE\n\n" "cgreen"
-	fi
+    if [ "$SKIP_UPGRADE" -eq 1 ]; then
+        return 0
+    fi
+    pprint "\n\nUpdating package lists (${OS_ID} ${OS_VER} • ${ARCH}).. "
+    if ! apt_retry apt-get update -y; then
+        pprint "FAIL (check $LOG_FILE).\n" "cred"
+        exit 1
+    fi
+    if [ "$AUTO_MODE" -eq 0 ] && apt list --upgradable 2>/dev/null | grep -q "upgradable"; then
+        pprint "UPDATE AVAILABLE" "cgreen"
+        pprint "\n\nDo you want to automatically upgrade (y/n)? "
+        if yesnoprompt; then
+            pprint "\n\nUpgrading packages.. "
+            apt_retry apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" &&
+                pprint "DONE!\n\n" "cgreen" || pprint "SKIPPED (continuing)...\n\n" "cyellow"
+        else
+            echo
+        fi
+    else
+        pprint "READY\n\n" "cgreen"
+    fi
 }
 
-packages(){
-	pprint "Installing system dependencies (python3, pip, venv, ffmpeg, git, tmux)... "
-	$SUDO DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get update -y &>>pypilog.txt
-	$SUDO DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y python3 python3-pip python3-venv ffmpeg git tmux curl ca-certificates &>>pypilog.txt || {
-		pprint "FAIL.\n\n" "cred"
-		pprint "Check pypilog.txt for errors.\n" "cred"
-		exit 1
-	}
-	PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "")
-	if [ -n "$PY_VER" ]; then
-		$SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y "python${PY_VER}-venv" &>>pypilog.txt || true
-	fi
-	$SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y python3-full &>>pypilog.txt || true
-	pprint "SUCCESS.\n\n" "cgreen"
+install_nodejs() {
+    local node_major=""
+    if command -v node >/dev/null 2>&1; then
+        node_major=$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1)
+    fi
+    if [ -n "$node_major" ] && [ "$node_major" -ge 18 ] 2>/dev/null; then
+        pprint "Node.js $(node -v) already compatible.\n" "cgreen"
+        return 0
+    fi
+
+    pprint "Installing compatible Node.js (v20 LTS / >=18)... "
+    local setup_node_ok=0
+    if curl -fsSL https://deb.nodesource.com/setup_20.x -o /tmp/nodesource_setup.sh 2>>"$LOG_FILE"; then
+        if [ -n "$SUDO" ]; then
+            $SUDO -E bash /tmp/nodesource_setup.sh &>>"$LOG_FILE" && setup_node_ok=1
+        else
+            bash /tmp/nodesource_setup.sh &>>"$LOG_FILE" && setup_node_ok=1
+        fi
+        rm -f /tmp/nodesource_setup.sh
+    fi
+    if [ "$setup_node_ok" -eq 1 ] && apt_retry apt-get install -y nodejs; then
+        pprint "DONE ($(node -v)).\n" "cgreen"
+        return 0
+    fi
+
+    if apt_retry apt-get install -y nodejs npm; then
+        pprint "DONE ($(node -v 2>/dev/null || echo 'nodejs')).\n" "cyellow"
+    else
+        pprint "WARN (Node.js install skipped; yt-dlp JS challenges may fallback).\n" "cyellow"
+    fi
 }
 
-venv_setup(){
-	pprint "Setting up Python virtual environment (.venv)... "
-	if [ ! -f ".venv/bin/python" ] || ! .venv/bin/python -m pip --version &>/dev/null; then
-		rm -rf .venv
-		python3 -m venv .venv &>>pypilog.txt
-	fi
-	if [ -f ".venv/bin/python" ] && .venv/bin/python -m pip --version &>/dev/null; then
-		pprint "SUCCESS.\n\n" "cgreen"
-	else
-		pprint "FAIL.\n\n" "cred"
-		pprint "Check pypilog.txt for errors.\n" "cred"
-		exit 1
-	fi
+select_python() {
+    if command -v python3 >/dev/null 2>&1; then
+        if python3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>/dev/null; then
+            echo "python3"
+            return 0
+        fi
+    fi
+
+    for py_bin in python3.12 python3.13 python3.11 python3.10 python3.14; do
+        if command -v "$py_bin" >/dev/null 2>&1; then
+            echo "$py_bin"
+            return 0
+        fi
+    done
+
+    if [ "$OS_ID" = "ubuntu" ]; then
+        apt_retry apt-get install -y software-properties-common || true
+        if command -v add-apt-repository >/dev/null 2>&1; then
+            $SUDO add-apt-repository -y ppa:deadsnakes/ppa &>>"$LOG_FILE" || true
+            apt_retry apt-get update -y || true
+            apt_retry apt-get install -y python3.12 python3.12-venv python3.12-dev || true
+            if command -v python3.12 >/dev/null 2>&1; then
+                echo "python3.12"
+                return 0
+            fi
+        fi
+    fi
+
+    return 1
 }
 
-installation(){
-	pprint "\nUpgrading pip and installing Python dependencies (PyTgCalls, NTgCalls, Kurigram, Kuricrypt, uvloop) into .venv...\n"
-	.venv/bin/python -m pip install --prefer-binary -U pip setuptools wheel &>>pypilog.txt
-	.venv/bin/python -m pip install --prefer-binary -U -r requirements.txt &>>pypilog.txt
+packages() {
+    pprint "Installing system dependencies (Python, FFmpeg, Git, Tmux, Curl)... "
+    apt_retry apt-get update -y || true
+    if ! apt_retry apt-get install -y --no-install-recommends \
+        python3 python3-pip python3-venv ffmpeg git tmux curl ca-certificates gnupg; then
+        pprint "FAIL.\n\n" "cred"
+        pprint "Check $LOG_FILE for errors.\n" "cred"
+        tail -n 25 "$LOG_FILE"
+        exit 1
+    fi
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y python3-full &>>"$LOG_FILE" || true
 
-	if .venv/bin/python -c "import pyrogram, kuricrypt, pytgcalls, ntgcalls, motor, aiohttp, py_yt, PIL, psutil, yt_dlp, dotenv, yaml, MusicSp" &>>pypilog.txt; then
-		pprint "DONE.\n" "cgreen"
-		return 0
-	else
-		pprint "FAIL.\n" "cred"
-		pprint "Check pypilog.txt for errors.\n" "cred"
-		tail -n 25 pypilog.txt
-		exit 1
-	fi
+    PY_BIN="$(select_python)"
+    if [ -z "$PY_BIN" ]; then
+        pprint "FAIL: No compatible Python (>=3.10) found.\n" "cred"
+        exit 1
+    fi
+    PY_VER="$("$PY_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+    apt_retry apt-get install -y "python${PY_VER}-venv" || true
+    pprint "SUCCESS ($PY_BIN / Python $PY_VER).\n\n" "cgreen"
+
+    if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+        pprint "FAIL: ffmpeg/ffprobe missing after installation.\n" "cred"
+        exit 1
+    fi
+
+    install_nodejs
 }
 
-clear 2>/dev/null || true
-: > pypilog.txt
-pprint "Welcome to MusicSp Setup Installer (Ubuntu 22.04 / 24.04 / 26.04 Ready)\n\n"
-pprint "If you see any error during Installation Process, Please refer to: pypilog.txt"
-sleep 1
+venv_setup() {
+    pprint "Setting up Python virtual environment (.venv with $PY_BIN)... "
+    local need_create=0
+    if [ ! -x ".venv/bin/python" ] || ! .venv/bin/python -m pip --version &>/dev/null; then
+        need_create=1
+    else
+        local venv_ver
+        venv_ver="$(.venv/bin/python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "")"
+        if [ "$venv_ver" != "$PY_VER" ]; then
+            need_create=1
+        fi
+    fi
+
+    if [ "$need_create" -eq 1 ]; then
+        rm -rf .venv
+        "$PY_BIN" -m venv .venv &>>"$LOG_FILE"
+    fi
+
+    if [ -x ".venv/bin/python" ] && .venv/bin/python -m pip --version &>/dev/null; then
+        pprint "SUCCESS.\n\n" "cgreen"
+    else
+        pprint "FAIL.\n\n" "cred"
+        tail -n 25 "$LOG_FILE"
+        exit 1
+    fi
+}
+
+installation() {
+    pprint "\nCleaning legacy incompatible packages if any...\n"
+    rm -rf .venv/lib/python*/site-packages/pytgcalls* .venv/lib/python*/site-packages/py_tgcalls* 2>/dev/null || true
+
+    pprint "\nUpgrading pip & installing compatible MusicSp dependencies into .venv...\n"
+    .venv/bin/python -m pip install --prefer-binary -U pip setuptools wheel &>>"$LOG_FILE" || true
+
+    if ! .venv/bin/python -m pip install --prefer-binary -U -r requirements.txt &>>"$LOG_FILE"; then
+        pprint "Retrying installation with --no-cache-dir --force-reinstall...\n" "cyellow"
+        .venv/bin/python -m pip install --no-cache-dir --prefer-binary --force-reinstall -r requirements.txt &>>"$LOG_FILE" || {
+            pprint "FAIL.\n" "cred"
+            tail -n 35 "$LOG_FILE"
+            exit 1
+        }
+    fi
+
+    pprint "Verifying imports & compilation...\n"
+    if .venv/bin/python -c "
+import sys
+import pyrogram, kuricrypt, motor, aiohttp, py_yt, PIL, psutil, yt_dlp, dotenv, yaml, six, heroku3
+import pytgcalls, ntgcalls
+from pytgcalls import PyTgCalls
+from pytgcalls.filters import chat_update, stream_end
+from pytgcalls.types import MediaStream, AudioQuality, VideoQuality, StreamEnded, ChatUpdate
+import uvloop
+import MusicSp
+from MusicSp.core.call import DevSp
+print(f'Verified: Python {sys.version.split()[0]}, pyrogram {pyrogram.__version__}, pytgcalls {pytgcalls.__version__}, ntgcalls {ntgcalls.__version__}')
+" &>>"$LOG_FILE" && .venv/bin/python -m compileall -q MusicSp strings config.py &>>"$LOG_FILE"; then
+        pprint "DONE.\n" "cgreen"
+        return 0
+    else
+        pprint "FAIL.\n" "cred"
+        pprint "Check $LOG_FILE for errors.\n" "cred"
+        tail -n 35 "$LOG_FILE"
+        exit 1
+    fi
+}
+
+pprint "Welcome to MusicSp Production Setup Installer\n"
+pprint "Detected: ${OS_ID} ${OS_VER} (${ARCH}) | Logs: $LOG_FILE\n\n"
 if [ -n "$SUDO" ]; then
-	pprint "\n\nScript needs sudo privileges in order to update & install packages.\n"
-	$SUDO -v
+    pprint "Script needs sudo privileges in order to install system packages.\n"
+    $SUDO -v || exit 1
 fi
 
 update
 packages
 venv_setup
 installation
-pprint "\n\nMusicSp Installation Completed !" "cgreen"
-sleep 1
-clear 2>/dev/null || true
+pprint "\n\nMusicSp Installation Completed Successfully!\n" "cgreen"
 
-if [ ! -f .env ]; then
-	pprint "\nEnter Your Values Below\n\n\n"
-	pprint "API ID: "; color_reset; read api_id
-	pprint "\nAPI HASH: "; color_reset; read api_hash
-	pprint "\nBOT TOKEN: "; color_reset; read bot_token
-	pprint "\nOWNER ID:"; color_reset; read ownid
-	pprint "\nMONGO DB URI: "; color_reset; read mongo_db
-	pprint "\nLOG GROUP ID: "; color_reset; read logger
-	pprint "\nSTRING SESSION: "; color_reset; read string_session
+if [ -f .env ]; then
+    pprint "\nExisting .env file detected and preserved safely.\n" "cgreen"
+elif [ "$AUTO_MODE" -eq 0 ]; then
+    pprint "\nEnter Your Values Below\n\n"
+    pprint "API ID: "; color_reset; read -r api_id
+    pprint "\nAPI HASH: "; color_reset; read -r api_hash
+    pprint "\nBOT TOKEN: "; color_reset; read -r bot_token
+    pprint "\nOWNER ID: "; color_reset; read -r ownid
+    pprint "\nMONGO DB URI: "; color_reset; read -r mongo_db
+    pprint "\nLOG GROUP ID: "; color_reset; read -r logger
+    pprint "\nSTRING SESSION: "; color_reset; read -r string_session
 
-	pprint "\n\nProcessing your vars, wait a while !" "cgreen"
-
-	echo """API_ID = $api_id
-API_HASH = $api_hash
-BOT_TOKEN = $bot_token
-MONGO_DB_URI = $mongo_db
-LOG_GROUP_ID = $logger
-STRING_SESSION = $string_session
-OWNER_ID = $ownid""" > .env
-	clear 2>/dev/null || true
-	pprint "\n\nThanks for using MusicSp installer, your vars have been saved successfully ! \nIf you wanna add more variables add them in your env by : vi .env"
+    pprint "\n\nSaving .env configuration..." "cgreen"
+    cat > .env <<EOF
+API_ID=$api_id
+API_HASH=$api_hash
+BOT_TOKEN=$bot_token
+MONGO_DB_URI=$mongo_db
+LOG_GROUP_ID=$logger
+STRING_SESSION=$string_session
+OWNER_ID=$ownid
+EOF
+    pprint "\nVars saved successfully! Edit extras anytime with: vi .env\n"
 else
-	pprint "\n.env file already exists. Skipping variable prompts."
+    pprint "\nNo .env found (non-interactive mode). Configure .env via: cp sample.env .env && vi .env\n" "cyellow"
 fi
 
-pprint "\n\nNow you can start the bot by : bash start\n\n"
+if [ "$START_AFTER" -eq 1 ]; then
+    exec bash start
+fi
+
+pprint "\nNow you can start the bot by: bash start\n\n"

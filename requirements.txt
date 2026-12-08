@@ -2,24 +2,26 @@
 aiofiles
 aiohttp>=3.14.0,<4.0
 beautifulsoup4
-dnspython
-pillow>=10.0.0
+dnspython>=2.6.0,<2.9.0; python_version < "3.11"
+dnspython>=2.6.0; python_version >= "3.11"
+pillow>=10.0.0,<13.0.0; python_version < "3.11"
+pillow>=10.0.0; python_version >= "3.11"
 psutil
 uvloop>=0.21.0; sys_platform != "win32"
 
 # --- Database & API ---
-motor
+motor>=3.6.0,<4.0
 python-dotenv
 pyyaml
 requests
 six
 heroku3
 
-# --- Telegram & Media libs ---
-kurigram[fast]>=2.2.17
-kuricrypt>=0.1.0
-py-tgcalls>=3.0.1,<4.0.0
-ntgcalls>=3.0.2,<4.0.0
+# --- Telegram & Media libs (exact tested compatible core) ---
+kurigram[fast]>=2.2.17,<2.3.0
+kuricrypt>=0.1.0,<0.2.0
+py-tgcalls==3.0.1
+ntgcalls==3.0.7
 spotipy
 unidecode
 
@@ -29,5 +31,5 @@ speedtest-cli
 
 # --- YouTube & streaming ---
 yt-dlp
-py-yt-search
+py-yt-search>=0.8.2,<1.0
 httpx[http2]

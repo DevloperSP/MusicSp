@@ -1,12 +1,36 @@
 import asyncio
+import importlib
+import importlib.util
+import os
 import sys
+
+
+def _load_lock_module():
+    spec = importlib.util.spec_from_file_location(
+        "_musicsp_process_lock",
+        os.path.join(os.path.dirname(__file__), "utils", "process_lock.py"),
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+if __name__ == "__main__":
+    _lock_mod = _load_lock_module()
+    if not _lock_mod.acquire_instance_lock():
+        existing_pid = _lock_mod.read_locked_pid()
+        print(
+            f"[MusicSp] Duplicate process prevented: another MusicSp instance is already running (PID {existing_pid}).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 # Ensure uvloop and event loop are configured BEFORE importing pytgcalls or plugins
 if sys.platform != "win32":
     try:
         import uvloop
         uvloop.install()
-    except (ImportError, Exception):
+    except Exception:
         pass
 
 try:
@@ -19,8 +43,6 @@ else:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-import importlib
-
 from pyrogram import idle
 from pytgcalls.exceptions import NoActiveGroupCall
 
@@ -30,6 +52,7 @@ from MusicSp.core.call import DevSp
 from MusicSp.misc import sudo, system_check
 from MusicSp.plugins import ALL_MODULES
 from MusicSp.utils.database import get_banned_users, get_gbanned
+from MusicSp.utils.process_lock import release_instance_lock
 from config import BANNED_USERS
 
 
@@ -51,7 +74,7 @@ async def init():
         users = await get_banned_users()
         for user_id in users:
             BANNED_USERS.add(user_id)
-    except:
+    except Exception:
         pass
     await app.start()
     for all_module in ALL_MODULES:
@@ -74,10 +97,7 @@ async def init():
     LOGGER("MusicSp").info(
         "MusicSp Started Successfully.\n\nDon't forget to visit @MusicSp"
     )
-    try:
-        await system_check()
-    except:
-        pass
+    asyncio.create_task(system_check())
     await idle()
     await app.stop()
     await userbot.stop()
@@ -86,8 +106,11 @@ async def init():
 
 if __name__ == "__main__":
     try:
-        loop = asyncio.get_event_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    loop.run_until_complete(init())
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        loop.run_until_complete(init())
+    finally:
+        release_instance_lock()

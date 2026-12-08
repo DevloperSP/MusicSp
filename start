@@ -1,8 +1,101 @@
 #!/bin/bash
-if [ -f ".venv/bin/python" ]; then
-    exec .venv/bin/python -m MusicSp
-elif [ -f "venv/bin/python" ]; then
-    exec venv/bin/python -m MusicSp
-else
-    exec python3 -m MusicSp
-fi
+set -o pipefail
+
+LOCK_FILE=".musicsp.lock"
+PID_FILE=".musicsp.pid"
+
+RESTART=0
+FORCE_SYNC=0
+for arg in "$@"; do
+    case "$arg" in
+        --restart|restart|-r) RESTART=1 ;;
+        --sync|sync) FORCE_SYNC=1 ;;
+    esac
+done
+
+pick_python() {
+    if [ -x ".venv/bin/python" ]; then
+        echo ".venv/bin/python"
+    elif [ -x "venv/bin/python" ]; then
+        echo "venv/bin/python"
+    elif command -v python3 >/dev/null 2>&1; then
+        command -v python3
+    else
+        echo "python"
+    fi
+}
+
+is_musicsp_pid() {
+    local pid="$1"
+    [ -z "$pid" ] && return 1
+    case "$pid" in
+        *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    if [ -r "/proc/$pid/cmdline" ]; then
+        tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "MusicSp" && return 0 || return 1
+    fi
+    return 0
+}
+
+stop_existing_bot() {
+    local pid="$1"
+    echo "[MusicSp] Stopping existing instance (PID: $pid)..."
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$PID_FILE"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "[MusicSp] Force stopping unresponsive instance (PID: $pid)..."
+    kill -KILL "$pid" 2>/dev/null || true
+    rm -f "$PID_FILE"
+}
+
+check_running_instance() {
+    local existing_pid=""
+    if [ -f "$PID_FILE" ]; then
+        existing_pid="$(tr -d '[:space:]' < "$PID_FILE" 2>/dev/null || true)"
+    elif [ -f "$LOCK_FILE" ]; then
+        existing_pid="$(tr -d '[:space:]' < "$LOCK_FILE" 2>/dev/null || true)"
+    fi
+
+    if is_musicsp_pid "$existing_pid"; then
+        if [ "$RESTART" -eq 1 ]; then
+            stop_existing_bot "$existing_pid"
+        else
+            echo "[MusicSp] Already running (PID: $existing_pid). Skipping duplicate launch."
+            echo "[MusicSp] Use 'bash start --restart' to restart cleanly."
+            exit 0
+        fi
+    fi
+}
+
+sync_dependencies_if_needed() {
+    local py_bin="$1"
+    local verify_cmd="from pytgcalls.filters import chat_update, stream_end; import ntgcalls, kuricrypt, six, motor, py_yt, aiohttp, yt_dlp"
+    if [ "$FORCE_SYNC" -eq 1 ] || ! "$py_bin" -c "$verify_cmd" 2>/dev/null; then
+        echo "[MusicSp] Synchronizing Python dependencies..."
+        "$py_bin" -m pip install --prefer-binary -U -r requirements.txt
+        if ! "$py_bin" -c "$verify_cmd" 2>/dev/null; then
+            echo "[MusicSp] Detected corrupted or mismatched packages; forcing clean recovery..."
+            "$py_bin" -c "import shutil, site, pathlib; [shutil.rmtree(p, ignore_errors=True) for sp in site.getsitepackages() for p in list(pathlib.Path(sp).glob('pytgcalls*')) + list(pathlib.Path(sp).glob('py_tgcalls*')) + list(pathlib.Path(sp).glob('ntgcalls*'))]" 2>/dev/null || true
+            "$py_bin" -m pip install --prefer-binary --no-cache-dir --force-reinstall --no-deps py-tgcalls==3.0.1 ntgcalls==3.0.7
+            if ! "$py_bin" -c "$verify_cmd" 2>/dev/null; then
+                "$py_bin" -m pip install --prefer-binary --no-cache-dir --force-reinstall -r requirements.txt
+                "$py_bin" -c "$verify_cmd" || {
+                    echo "[MusicSp] Dependency recovery failed."
+                    exit 1
+                }
+            fi
+        fi
+    fi
+}
+
+check_running_instance
+PY_BIN="$(pick_python)"
+sync_dependencies_if_needed "$PY_BIN"
+
+exec "$PY_BIN" -m MusicSp

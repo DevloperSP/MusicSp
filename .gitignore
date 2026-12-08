@@ -15,3 +15,9 @@ ENV/
 cache/
 downloads/
 .pytest_cache/
+.musicsp.lock
+.musicsp.pid
+pypilog.txt
+log.txt
+*.session
+*.session-journal

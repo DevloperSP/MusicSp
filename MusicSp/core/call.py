@@ -17,8 +17,9 @@ else:
 
 from pyrogram import Client
 from pyrogram.types import InlineKeyboardMarkup
-from pytgcalls import PyTgCalls, filters as tg_filters
+from pytgcalls import PyTgCalls
 from pytgcalls.exceptions import NoActiveGroupCall, NotInCallError
+from pytgcalls.filters import chat_update, stream_end
 from pytgcalls.types import (
     AudioQuality,
     ChatUpdate,
@@ -29,9 +30,10 @@ from pytgcalls.types import (
 )
 
 try:
-    from ntgcalls import FileError
+    from ntgcalls import FileError, TelegramServerError
 except ImportError:
     FileError = FileNotFoundError
+    TelegramServerError = Exception
 
 # Legacy PyTgCalls 0.x patch hook (no-op on PyTgCalls 3.x+)
 import MusicSp.core.patch
@@ -312,6 +314,8 @@ class Call:
             raise AssistantErr(_["call_8"])
         except (FileError, FileNotFoundError):
             raise AssistantErr(_["play_14"])
+        except TelegramServerError:
+            raise AssistantErr(_["call_10"])
         except Exception as exc:
             LOGGER(__name__).error(f"Error joining call in {chat_id}: {exc}")
             err_name = type(exc).__name__.lower()
@@ -562,11 +566,11 @@ class Call:
 
     async def decorators(self):
         for client in self._active_clients():
-            @client.on_update(tg_filters.chat_update(ChatUpdate.Status.LEFT_CALL))
+            @client.on_update(chat_update(ChatUpdate.Status.LEFT_CALL))
             async def stream_services_handler(_, update: Update):
                 await self.stop_stream(update.chat_id)
 
-            @client.on_update(tg_filters.stream_end())
+            @client.on_update(stream_end())
             async def stream_end_handler1(cl, update: Update):
                 if not isinstance(update, StreamEnded):
                     return
