@@ -50,6 +50,7 @@ from MusicSp.platforms import *
 
 Apple = AppleAPI()
 Carbon = CarbonAPI()
+Radio = RadioAPI()
 SoundCloud = SoundAPI()
 Spotify = SpotifyAPI()
 Resso = RessoAPI()

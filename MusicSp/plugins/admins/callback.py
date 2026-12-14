@@ -20,7 +20,7 @@ from MusicSp.utils.database import (
 )
 from MusicSp.utils.decorators.language import languageCB
 from MusicSp.utils.formatters import seconds_to_min
-from MusicSp.utils.inline import close_markup, stream_markup, stream_markup_timer
+from MusicSp.utils.inline import close_markup, format_index_caption, stream_markup, stream_markup_timer
 from MusicSp.utils.stream.autoclear import auto_clean
 from MusicSp.utils.thumbnails import gen_thumb
 from config import (
@@ -285,7 +285,7 @@ async def del_back_playlist(client, CallbackQuery, _):
             button = stream_markup(_, chat_id)
             run = await CallbackQuery.message.reply_photo(
                 photo=STREAM_IMG_URL,
-                caption=_["stream_2"].format(user),
+                caption=format_index_caption(_, queued, title, user),
                 reply_markup=InlineKeyboardMarkup(button),
             )
             db[chat_id][0]["mystic"] = run

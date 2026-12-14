@@ -55,7 +55,7 @@ from MusicSp.utils.database import (
 )
 from MusicSp.utils.exceptions import AssistantErr
 from MusicSp.utils.formatters import check_duration, seconds_to_min, speed_converter
-from MusicSp.utils.inline.play import stream_markup
+from MusicSp.utils.inline.play import format_index_caption, stream_markup
 from MusicSp.utils.stream.autoclear import auto_clean
 from MusicSp.utils.thumbnails import gen_thumb
 from strings import get_string
@@ -481,7 +481,7 @@ class Call:
                 run = await app.send_photo(
                     chat_id=original_chat_id,
                     photo=config.STREAM_IMG_URL,
-                    caption=_["stream_2"].format(user),
+                    caption=format_index_caption(_, queued, check[0]["title"], user),
                     reply_markup=InlineKeyboardMarkup(button),
                 )
                 db[chat_id][0]["mystic"] = run

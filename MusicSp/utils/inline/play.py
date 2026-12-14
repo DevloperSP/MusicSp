@@ -1,3 +1,4 @@
+import html
 import math
 
 try:
@@ -79,9 +80,17 @@ def stream_markup_timer(_, chat_id, played, dur):
                  style=ButtonStyle.PRIMARY,
             )
         ],
-        [InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close",
-                              style=ButtonStyle.DANGER,
-                             )
+        [
+            InlineKeyboardButton(
+                text="📻 ғᴍ ʀᴀᴅɪᴏ",
+                callback_data=f"FMRADIO|S|{chat_id}|0",
+                style=ButtonStyle.SUCCESS,
+            ),
+            InlineKeyboardButton(
+                text=_["CLOSE_BUTTON"],
+                callback_data="close",
+                style=ButtonStyle.DANGER,
+            ),
         ],
     ]
     return buttons
@@ -96,10 +105,18 @@ def stream_markup(_, chat_id):
             InlineKeyboardButton(text="‣‣I", callback_data=f"ADMIN Skip|{chat_id}", style=ButtonStyle.SUCCESS),
             InlineKeyboardButton(text="▢", callback_data=f"ADMIN Stop|{chat_id}", style=ButtonStyle.DANGER),
         ],
-        [InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close",
-                              style=ButtonStyle.DANGER,
-                             )
-                    ],
+        [
+            InlineKeyboardButton(
+                text="📻 ғᴍ ʀᴀᴅɪᴏ",
+                callback_data=f"FMRADIO|S|{chat_id}|0",
+                style=ButtonStyle.SUCCESS,
+            ),
+            InlineKeyboardButton(
+                text=_["CLOSE_BUTTON"],
+                callback_data="close",
+                style=ButtonStyle.DANGER,
+            ),
+        ],
     ]
     return buttons
 
@@ -182,4 +199,112 @@ def slider_markup(_, videoid, user_id, query, query_type, channel, fplay):
             ),
         ],
     ]
+    return buttons
+
+
+def format_index_caption(_, queued, title, user):
+    if str(queued) == "index_radio":
+        safe_title = html.escape(str(title or "Indian FM Radio"))
+        return (
+            f"📻 <b>ʟɪᴠᴇ ғᴍ ʀᴀᴅɪᴏ sᴛʀᴇᴀᴍɪɴɢ</b>\n\n"
+            f"🎙 <b>ᴄʜᴀɴɴᴇʟ :</b> {safe_title}\n"
+            f"⏱ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> ʟɪᴠᴇ ғᴍ\n"
+            f"🎧 <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {user}"
+        )
+    return _["stream_2"].format(user)
+
+
+def fm_states_markup(_, chat_id, states, page, total_pages):
+    buttons = []
+    row = []
+    for skey, sname, count in states:
+        label = f"📍 {sname} ({count})" if count else f"📍 {sname}"
+        row.append(
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"FMRADIO|C|{chat_id}|{skey}|0",
+                style=ButtonStyle.PRIMARY,
+            )
+        )
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+
+    nav_row = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(
+                text="◁ ᴘʀᴇᴠ",
+                callback_data=f"FMRADIO|S|{chat_id}|{page - 1}",
+                style=ButtonStyle.PRIMARY,
+            )
+        )
+    nav_row.append(
+        InlineKeyboardButton(
+            text=_["CLOSE_BUTTON"],
+            callback_data="close",
+            style=ButtonStyle.DANGER,
+        )
+    )
+    if page + 1 < total_pages:
+        nav_row.append(
+            InlineKeyboardButton(
+                text="ɴᴇxᴛ ▷",
+                callback_data=f"FMRADIO|S|{chat_id}|{page + 1}",
+                style=ButtonStyle.PRIMARY,
+            )
+        )
+    buttons.append(nav_row)
+    return buttons
+
+
+def fm_channels_markup(_, chat_id, state_key, channels, page, total_pages):
+    buttons = []
+    for st in channels:
+        buttons.append(
+            [
+                InlineKeyboardButton(
+                    text=f"📻 {st.name}",
+                    callback_data=f"FMRADIO|P|{chat_id}|{state_key}|{st.sid}",
+                    style=ButtonStyle.PRIMARY,
+                )
+            ]
+        )
+
+    nav_row = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(
+                text="◁ ᴘʀᴇᴠ",
+                callback_data=f"FMRADIO|C|{chat_id}|{state_key}|{page - 1}",
+                style=ButtonStyle.PRIMARY,
+            )
+        )
+    nav_row.append(
+        InlineKeyboardButton(
+            text=f"⬅️ {_['BACK_BUTTON']}",
+            callback_data=f"FMRADIO|S|{chat_id}|0",
+            style=ButtonStyle.SUCCESS,
+        )
+    )
+    if page + 1 < total_pages:
+        nav_row.append(
+            InlineKeyboardButton(
+                text="ɴᴇxᴛ ▷",
+                callback_data=f"FMRADIO|C|{chat_id}|{state_key}|{page + 1}",
+                style=ButtonStyle.PRIMARY,
+            )
+        )
+    buttons.append(nav_row)
+    buttons.append(
+        [
+            InlineKeyboardButton(
+                text=_["CLOSE_BUTTON"],
+                callback_data="close",
+                style=ButtonStyle.DANGER,
+            )
+        ]
+    )
     return buttons
