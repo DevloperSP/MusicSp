@@ -90,7 +90,7 @@ async def play_commnd(
             query = query.replace("-v", "").strip()
         mystic, track_res = await asyncio.gather(
             message.reply_text(_["play_2"].format(channel) if channel else _["play_1"]),
-            YouTube.track(query),
+            YouTube.track(query, video=bool(video)),
             return_exceptions=True,
         )
         if isinstance(mystic, Exception):
@@ -212,7 +212,7 @@ async def play_commnd(
                 cap = _["play_9"]
             else:
                 try:
-                    details, track_id = await YouTube.track(url)
+                    details, track_id = await YouTube.track(url, video=bool(video))
                 except:
                     return await mystic.edit_text(_["play_3"])
                 streamtype = "youtube"

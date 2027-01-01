@@ -350,13 +350,14 @@ def _extract_web_remix_items(node, out: list[dict], limit: int = 1):
                 return
 
 
-async def _web_remix_search(query: str, limit: int = 1) -> list[dict]:
+async def _web_remix_search(query: str, limit: int = 1, video: bool = False) -> list[dict]:
     trimmed = str(query or "").strip()
     if not trimmed or len(trimmed) > 200 or _is_variant_query(trimmed):
         return []
+    params = "EgWKAQIQAWoMEAMQBBAJEAoQBRAV" if video else "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
     payload = {
         "query": trimmed,
-        "params": "EgWKAQIIAWoMEAMQBBAJEAoQBRAV",
+        "params": params,
         "context": {
             "client": {
                 "clientName": "WEB_REMIX",
@@ -418,20 +419,44 @@ async def _api_search(query: str, limit: int = 1) -> list[dict]:
     return results if isinstance(results, list) else []
 
 
-def _pick_stream_url(data: dict, media_type: str) -> str | None:
+def _pick_stream_url(data: dict, media_type: str, target_height: int | None = None) -> str | None:
     if not isinstance(data, dict):
         return None
     nested_stream = data.get("stream") if isinstance(data.get("stream"), dict) else {}
     best_audio = data.get("best_audio") if isinstance(data.get("best_audio"), dict) else {}
     best_m4a = data.get("best_m4a") if isinstance(data.get("best_m4a"), dict) else {}
+    best_muxed = data.get("best_muxed") if isinstance(data.get("best_muxed"), dict) else {}
     best_video = data.get("best_video") if isinstance(data.get("best_video"), dict) else {}
+    video_streams = data.get("video_streams") if isinstance(data.get("video_streams"), list) else []
     if media_type == "video":
-        raw = (
-            data.get("stream_video_url")
-            or nested_stream.get("video")
-            or best_video.get("proxy_url")
-            or best_video.get("url")
-        )
+        picked = None
+        if target_height:
+            needle = f"{int(target_height)}p"
+            picked = next(
+                (v for v in video_streams if isinstance(v, dict) and v.get("has_audio") and needle in str(v.get("quality") or v.get("quality_label") or "")),
+                None,
+            )
+        if not picked and best_muxed:
+            picked = best_muxed
+        if not picked:
+            picked = next(
+                (v for v in video_streams if isinstance(v, dict) and v.get("has_audio")),
+                None,
+            )
+        if not picked and target_height:
+            needle = f"{int(target_height)}p"
+            picked = next(
+                (v for v in video_streams if isinstance(v, dict) and needle in str(v.get("quality") or v.get("quality_label") or "")),
+                None,
+            )
+        if not picked and best_video:
+            picked = best_video
+        if isinstance(picked, dict):
+            raw = picked.get("proxy_url") or picked.get("url")
+        else:
+            raw = data.get("stream_video_url") or nested_stream.get("video")
+        if not raw:
+            raw = data.get("stream_video_url") or nested_stream.get("video")
     else:
         raw = (
             data.get("stream_audio_url")
@@ -504,7 +529,7 @@ class YouTubeAPI:
                         return entity.url
         return None
 
-    async def _search_top_track(self, link: str) -> tuple[dict, str] | None:
+    async def _search_top_track(self, link: str, video: bool = False) -> tuple[dict, str] | None:
         raw = str(link or "").strip()
         if not raw:
             return None
@@ -516,7 +541,7 @@ class YouTubeAPI:
                 title = str(data.get("title") or "").strip()
                 artist = str(data.get("artist") or data.get("author") or "").strip()
                 if (platform == "spotify" or "open.spotify.com" in raw) and title:
-                    yt_match = await self._search_top_track(f"{title} {artist}".strip())
+                    yt_match = await self._search_top_track(f"{title} {artist}".strip(), video=video)
                     if yt_match:
                         return yt_match
                 raw_dur = data.get("duration")
@@ -534,7 +559,7 @@ class YouTubeAPI:
                 }
                 return details, vidid
         else:
-            direct_hits = await _web_remix_search(raw, limit=1)
+            direct_hits = await _web_remix_search(raw, limit=1, video=bool(video))
             if direct_hits:
                 top = direct_hits[0]
                 return top, top["vidid"]
@@ -649,18 +674,19 @@ class YouTubeAPI:
             _track_cache.pop(oldest_key, None)
         _track_cache[key] = (now, track_details, vidid)
 
-    async def track(self, link: str, videoid: Union[bool, str] = None):
+    async def track(self, link: str, videoid: Union[bool, str] = None, video: Union[bool, str] = False):
         if videoid:
             link = self.base + link
         link = _normalize_yt_link(link)
-        cached = _track_cache.get(link)
+        cache_key = f"v:{link}" if video else link
+        cached = _track_cache.get(cache_key)
         if cached and (time.monotonic() - cached[0]) < _TRACK_CACHE_TTL:
             return dict(cached[1]), cached[2]
-        found = await self._search_top_track(link)
+        found = await self._search_top_track(link, video=bool(video))
         if not found:
             return {}, ""
         track_details, vidid = found
-        self._cache_store(link, track_details, vidid)
+        self._cache_store(cache_key, track_details, vidid)
         if vidid:
             self._cache_store(self.base + vidid, track_details, vidid)
         return track_details, vidid
