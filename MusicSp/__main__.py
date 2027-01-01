@@ -47,7 +47,7 @@ from pyrogram import idle
 from pytgcalls.exceptions import NoActiveGroupCall
 
 import config
-from MusicSp import LOGGER, app, userbot
+from MusicSp import LOGGER, YouTube, app, userbot
 from MusicSp.core.call import DevSp
 from MusicSp.misc import sudo, system_check
 from MusicSp.plugins import ALL_MODULES
@@ -77,6 +77,7 @@ async def init():
     except Exception:
         pass
     await app.start()
+    YouTube.start_heartbeat()
     for all_module in ALL_MODULES:
         importlib.import_module("MusicSp.plugins" + all_module)
     LOGGER("MusicSp.plugins").info("Successfully Imported Modules...")
@@ -99,6 +100,7 @@ async def init():
     )
     asyncio.create_task(system_check())
     await idle()
+    await YouTube.stop_heartbeat()
     await app.stop()
     await userbot.stop()
     LOGGER("MusicSp").info("Stopping Devloper Sparrow Bot...")

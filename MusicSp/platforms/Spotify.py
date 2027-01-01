@@ -6,6 +6,9 @@ from py_yt import VideosSearch
 import config
 
 
+from MusicSp.platforms.Youtube import YouTube
+
+
 class SpotifyAPI:
     def __init__(self):
         self.regex = r"^(https:\/\/open.spotify.com\/)(.*)$"
@@ -31,6 +34,12 @@ class SpotifyAPI:
             return False
 
     async def track(self, link: str):
+        try:
+            api_data = await YouTube._search_top_track(link)
+            if api_data and api_data[1]:
+                return api_data
+        except Exception:
+            pass
         if not self.spotify:
             return False
         try:

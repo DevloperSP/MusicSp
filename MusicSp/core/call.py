@@ -119,18 +119,22 @@ class Call:
         video: Union[bool, str] = False,
         ffmpeg_parameters: str | None = None,
     ) -> MediaStream:
+        params = ffmpeg_parameters
+        if str(link).startswith(("http://", "https://")):
+            fast_net = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 -probesize 32768 -analyzeduration 0 -fflags +nobuffer"
+            params = f"{fast_net} {params}" if params else fast_net
         if video:
             return MediaStream(
                 link,
                 audio_parameters=AudioQuality.HIGH,
                 video_parameters=VideoQuality.HD_720p,
-                ffmpeg_parameters=ffmpeg_parameters,
+                ffmpeg_parameters=params,
             )
         return MediaStream(
             link,
             audio_parameters=AudioQuality.HIGH,
             video_flags=MediaStream.Flags.IGNORE,
-            ffmpeg_parameters=ffmpeg_parameters,
+            ffmpeg_parameters=params,
         )
 
     @staticmethod
