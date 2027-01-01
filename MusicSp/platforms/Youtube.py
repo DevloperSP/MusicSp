@@ -13,7 +13,7 @@ from py_yt import Playlist, VideosSearch
 import config
 
 API_URL = (config.API_URL or "https://api.iloveyousufiya.xyz").rstrip("/")
-API_KEY = config.API_KEY or os.environ.get("API_KEY") or ""
+API_KEY = config.API_KEY or os.environ.get("API_KEY") or "vx_live_4fddec3eb119a5c5db9a6c626a2ee141113c6b69a0165bee"
 
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _DUR_RE = re.compile(r"^\d{1,2}(?::\d{2}){1,2}$")
