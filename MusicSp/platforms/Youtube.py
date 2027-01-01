@@ -501,8 +501,11 @@ class YouTubeAPI:
             data = await _api_resolve(raw)
             if data:
                 vidid = str(data.get("video_id") or data.get("id") or "").strip()
-                dur_sec = int(data.get("duration_sec") or 0)
-                dur_min = seconds_to_duration(dur_sec)
+                raw_dur = data.get("duration")
+                if isinstance(raw_dur, str) and ":" in raw_dur:
+                    dur_min = raw_dur
+                else:
+                    dur_min = seconds_to_duration(raw_dur or data.get("duration_sec") or 0)
                 thumb = str(data.get("thumbnail") or "").split("?")[0]
                 details = {
                     "title": str(data.get("title") or ""),
@@ -651,17 +654,20 @@ class YouTubeAPI:
         data = await _api_resolve(_extract_video_id(link) or link)
         formats_available = []
         if isinstance(data, dict):
-            raw_formats = data.get("formats") or []
+            raw_formats = data.get("formats") or (
+                list(data.get("audio_streams") or []) + list(data.get("video_streams") or [])
+            )
             for fmt in raw_formats:
                 if not isinstance(fmt, dict):
                     continue
-                mime = str(fmt.get("mime_type") or "")
-                ext = "webm" if "webm" in mime else "m4a" if "mp4" in mime and fmt.get("is_audio") and not fmt.get("is_video") else "mp4"
-                label = fmt.get("quality_label") or f"{fmt.get('kbps', 0)}kbps"
+                mime = str(fmt.get("mime_type") or fmt.get("mime") or "")
+                is_audio_only = bool(fmt.get("is_audio") and not fmt.get("is_video")) or mime.startswith("audio/")
+                ext = "webm" if "webm" in mime else "m4a" if "mp4" in mime and is_audio_only else "mp4"
+                label = fmt.get("quality_label") or fmt.get("quality") or f"{fmt.get('kbps', 0)}kbps"
                 formats_available.append(
                     {
                         "format": f"{fmt.get('itag')} - {label} ({mime})",
-                        "filesize": fmt.get("content_length"),
+                        "filesize": fmt.get("content_length") or fmt.get("size"),
                         "format_id": str(fmt.get("itag") or ""),
                         "ext": ext,
                         "format_note": str(label),
