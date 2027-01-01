@@ -12,18 +12,8 @@ from py_yt import Playlist, VideosSearch
 
 import config
 
-API_URL = (
-    config.API_URL
-    or os.environ.get("MusicSp_API_URL")
-    or os.environ.get("VELOX_BASE_URL")
-    or "https://api.iloveyousufiya.xyz"
-).rstrip("/")
-API_KEY = (
-    config.API_KEY
-    or os.environ.get("MusicSp_API_KEY")
-    or os.environ.get("VELOX_API_KEY")
-    or None
-)
+API_URL = (config.API_URL or "https://api.iloveyousufiya.xyz").rstrip("/")
+API_KEY = config.API_KEY or os.environ.get("API_KEY") or ""
 
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _DUR_RE = re.compile(r"^\d{1,2}(?::\d{2}){1,2}$")
