@@ -165,6 +165,7 @@ async def stream(
 
         is_active = await is_active_chat(chat_id)
         thumb_task = None if is_active else asyncio.create_task(gen_thumb(vidid, thumbnail))
+        prejoin_task = None if (is_active or status) else asyncio.create_task(DevSp.prejoin(chat_id, video=False))
 
         try:
             file_path, direct = await YouTube.download(
@@ -173,11 +174,23 @@ async def stream(
         except Exception:
             if thumb_task:
                 thumb_task.cancel()
+            if prejoin_task:
+                prejoin_task.cancel()
+                await DevSp.abort_prejoin(chat_id)
             raise AssistantErr(_["play_14"])
         if not file_path:
             if thumb_task:
                 thumb_task.cancel()
+            if prejoin_task:
+                prejoin_task.cancel()
+                await DevSp.abort_prejoin(chat_id)
             raise AssistantErr(_["play_14"])
+
+        if prejoin_task:
+            try:
+                await prejoin_task
+            except Exception:
+                pass
 
         if is_active:
             await put_queue(

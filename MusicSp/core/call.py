@@ -35,6 +35,11 @@ except ImportError:
     FileError = FileNotFoundError
     TelegramServerError = Exception
 
+try:
+    from fastvc import FastVC
+except ImportError:
+    FastVC = None
+
 # Legacy PyTgCalls 0.x patch hook (no-op on PyTgCalls 3.x+)
 import MusicSp.core.patch
 
@@ -78,12 +83,73 @@ class Call:
     def __init__(self):
         self._chat_locks: dict[int, asyncio.Lock] = {}
         self._ended_guard: dict[int, tuple[int, float]] = {}
+        self._fastvc_by_client: dict[int, object] = {}
+        self._fastvc_chats: set[int] = set()
+        self._fastvc_enabled = os.getenv("USE_FASTVC", "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
 
         self.userbot1, self.one = self._create_client("DevSpCall1", config.STRING1)
         self.userbot2, self.two = self._create_client("DevSpCall2", config.STRING2)
         self.userbot3, self.three = self._create_client("DevSpCall3", config.STRING3)
         self.userbot4, self.four = self._create_client("DevSpCall4", config.STRING4)
         self.userbot5, self.five = self._create_client("DevSpCall5", config.STRING5)
+
+    def _client_pairs(self):
+        return [
+            (ub, cl)
+            for ub, cl in (
+                (self.userbot1, self.one),
+                (self.userbot2, self.two),
+                (self.userbot3, self.three),
+                (self.userbot4, self.four),
+                (self.userbot5, self.five),
+            )
+            if ub is not None and cl is not None
+        ]
+
+    def _get_fastvc(self, assistant):
+        if not self._fastvc_enabled or assistant is None:
+            return None
+        return self._fastvc_by_client.get(id(assistant))
+
+    @staticmethod
+    def _is_http_url(link) -> bool:
+        return str(link or "").startswith(("http://", "https://"))
+
+    async def _leave_fastvc_if_active(self, assistant, chat_id: int):
+        if chat_id in self._fastvc_chats:
+            self._fastvc_chats.discard(chat_id)
+            fvc = self._get_fastvc(assistant)
+            if fvc is not None:
+                try:
+                    await fvc.leave(chat_id)
+                except Exception:
+                    pass
+
+    async def prejoin(self, chat_id: int, video: bool = False):
+        if video or not self._fastvc_enabled:
+            return
+        try:
+            assistant = await group_assistant(self, chat_id)
+            fvc = self._get_fastvc(assistant)
+            if fvc is None:
+                return
+            await fvc.prejoin(chat_id, is_video=False)
+        except Exception:
+            pass
+
+    async def abort_prejoin(self, chat_id: int):
+        try:
+            assistant = await group_assistant(self, chat_id)
+            fvc = self._get_fastvc(assistant)
+            if fvc is not None:
+                await fvc.abort_prejoin(chat_id)
+        except Exception:
+            pass
 
     @staticmethod
     def _create_client(name: str, session_string):
@@ -150,26 +216,44 @@ class Call:
 
     async def pause_stream(self, chat_id: int):
         assistant = await group_assistant(self, chat_id)
+        if chat_id in self._fastvc_chats:
+            fvc = self._get_fastvc(assistant)
+            if fvc is not None:
+                return await fvc.pause(chat_id)
         await assistant.pause(chat_id)
 
     async def resume_stream(self, chat_id: int):
         assistant = await group_assistant(self, chat_id)
+        if chat_id in self._fastvc_chats:
+            fvc = self._get_fastvc(assistant)
+            if fvc is not None:
+                return await fvc.resume(chat_id)
         await assistant.resume(chat_id)
 
     async def stop_stream(self, chat_id: int):
         assistant = await group_assistant(self, chat_id)
         try:
             await _clear_(chat_id)
-            await assistant.leave_call(chat_id)
+            if chat_id in self._fastvc_chats:
+                await self._leave_fastvc_if_active(assistant, chat_id)
+            else:
+                await assistant.leave_call(chat_id)
         except Exception:
             pass
 
     async def stop_stream_force(self, chat_id: int):
         for client in self._active_clients():
             try:
+                fvc = self._get_fastvc(client)
+                if fvc is not None:
+                    await fvc.leave(chat_id)
+            except Exception:
+                pass
+            try:
                 await client.leave_call(chat_id)
             except Exception:
                 pass
+        self._fastvc_chats.discard(chat_id)
         try:
             await _clear_(chat_id)
         except Exception:
@@ -227,6 +311,7 @@ class Call:
             ffmpeg_parameters=f"-ss {played} -to {duration}",
         )
         if str(db[chat_id][0]["file"]) == str(file_path):
+            await self._leave_fastvc_if_active(assistant, chat_id)
             await assistant.play(chat_id, stream)
         else:
             raise AssistantErr("Umm")
@@ -251,7 +336,10 @@ class Call:
         await remove_active_video_chat(chat_id)
         await remove_active_chat(chat_id)
         try:
-            await assistant.leave_call(chat_id)
+            if chat_id in self._fastvc_chats:
+                await self._leave_fastvc_if_active(assistant, chat_id)
+            else:
+                await assistant.leave_call(chat_id)
         except Exception:
             pass
 
@@ -265,12 +353,27 @@ class Call:
         if not link:
             raise AssistantErr("Invalid or unavailable stream link.")
         assistant = await group_assistant(self, chat_id)
+        fvc = self._get_fastvc(assistant)
+        if fvc is not None and not video and self._is_http_url(link):
+            try:
+                if chat_id in self._fastvc_chats:
+                    await fvc.change_stream(chat_id, link, is_video=False)
+                else:
+                    await fvc.join_and_play(chat_id, link, is_video=False)
+                    self._fastvc_chats.add(chat_id)
+                self._schedule_prefetch(chat_id)
+                return
+            except Exception as exc:
+                LOGGER(__name__).warning(f"FastVC skip fallback to PyTgCalls in {chat_id}: {exc}")
+                await self._leave_fastvc_if_active(assistant, chat_id)
+        await self._leave_fastvc_if_active(assistant, chat_id)
         stream = self._build_stream(link, video=bool(video))
         await assistant.play(chat_id, stream)
         self._schedule_prefetch(chat_id)
 
     async def seek_stream(self, chat_id, file_path, to_seek, duration, mode):
         assistant = await group_assistant(self, chat_id)
+        await self._leave_fastvc_if_active(assistant, chat_id)
         stream = self._build_stream(
             file_path,
             video=(mode == "video"),
@@ -292,6 +395,11 @@ class Call:
 
     async def call_listeners(self, chat_id: int):
         assistant = await group_assistant(self, chat_id)
+        if chat_id in self._fastvc_chats:
+            fvc = self._get_fastvc(assistant)
+            if fvc is not None:
+                cnt = await fvc.participant_count(chat_id)
+                return [None] * (cnt or 0)
         participants = await assistant.get_participants(chat_id)
         return participants or []
 
@@ -311,23 +419,35 @@ class Call:
         assistant = await group_assistant(self, chat_id)
         language = await get_lang(chat_id)
         _ = get_string(language)
-        stream = self._build_stream(link, video=bool(video))
-        try:
-            await assistant.play(chat_id, stream)
-        except NoActiveGroupCall:
-            raise AssistantErr(_["call_8"])
-        except (FileError, FileNotFoundError):
-            raise AssistantErr(_["play_14"])
-        except TelegramServerError:
-            raise AssistantErr(_["call_10"])
-        except Exception as exc:
-            LOGGER(__name__).error(f"Error joining call in {chat_id}: {exc}")
-            err_name = type(exc).__name__.lower()
-            if "already" in err_name:
-                raise AssistantErr(_["call_9"])
-            if "noactive" in err_name or "groupcall" in err_name:
+        fvc = self._get_fastvc(assistant)
+        joined_fastvc = False
+        if fvc is not None and not video and self._is_http_url(link):
+            try:
+                await fvc.join_and_play(chat_id, link, is_video=False)
+                self._fastvc_chats.add(chat_id)
+                joined_fastvc = True
+            except Exception as exc:
+                LOGGER(__name__).warning(f"FastVC join fallback to PyTgCalls in {chat_id}: {exc}")
+                await self._leave_fastvc_if_active(assistant, chat_id)
+        if not joined_fastvc:
+            await self._leave_fastvc_if_active(assistant, chat_id)
+            stream = self._build_stream(link, video=bool(video))
+            try:
+                await assistant.play(chat_id, stream)
+            except NoActiveGroupCall:
                 raise AssistantErr(_["call_8"])
-            raise AssistantErr(_["call_10"])
+            except (FileError, FileNotFoundError):
+                raise AssistantErr(_["play_14"])
+            except TelegramServerError:
+                raise AssistantErr(_["call_10"])
+            except Exception as exc:
+                LOGGER(__name__).error(f"Error joining call in {chat_id}: {exc}")
+                err_name = type(exc).__name__.lower()
+                if "already" in err_name:
+                    raise AssistantErr(_["call_9"])
+                if "noactive" in err_name or "groupcall" in err_name:
+                    raise AssistantErr(_["call_8"])
+                raise AssistantErr(_["call_10"])
 
         await add_active_chat(chat_id)
         await music_on(chat_id)
@@ -336,7 +456,7 @@ class Call:
         if await is_autoend():
             counter[chat_id] = {}
             try:
-                participants = await assistant.get_participants(chat_id)
+                participants = await self.call_listeners(chat_id)
                 users = len(participants) if participants else 0
                 if users <= 1:
                     autoend[chat_id] = datetime.now() + timedelta(minutes=1)
@@ -349,6 +469,8 @@ class Call:
             if not check:
                 try:
                     await _clear_(chat_id)
+                    if chat_id in self._fastvc_chats:
+                        return await self._leave_fastvc_if_active(client, chat_id)
                     return await client.leave_call(chat_id)
                 except Exception:
                     return
@@ -371,10 +493,14 @@ class Call:
                 await auto_clean(popped)
                 if not check:
                     await _clear_(chat_id)
+                    if chat_id in self._fastvc_chats:
+                        return await self._leave_fastvc_if_active(client, chat_id)
                     return await client.leave_call(chat_id)
             except Exception:
                 try:
                     await _clear_(chat_id)
+                    if chat_id in self._fastvc_chats:
+                        return await self._leave_fastvc_if_active(client, chat_id)
                     return await client.leave_call(chat_id)
                 except Exception:
                     return
@@ -444,15 +570,30 @@ class Call:
                         _["call_6"], disable_web_page_preview=True
                     )
                 thumb_task = asyncio.create_task(gen_thumb(videoid))
-                stream = self._build_stream(file_path, video=video)
-                try:
-                    await client.play(chat_id, stream)
-                except Exception:
-                    thumb_task.cancel()
-                    return await app.send_message(
-                        original_chat_id,
-                        text=_["call_6"],
-                    )
+                fvc = self._get_fastvc(client)
+                swapped_fastvc = False
+                if fvc is not None and not video and self._is_http_url(file_path):
+                    try:
+                        if chat_id in self._fastvc_chats:
+                            await fvc.change_stream(chat_id, file_path, is_video=False)
+                        else:
+                            await fvc.join_and_play(chat_id, file_path, is_video=False)
+                            self._fastvc_chats.add(chat_id)
+                        swapped_fastvc = True
+                    except Exception as exc:
+                        LOGGER(__name__).warning(f"FastVC change_stream fallback in {chat_id}: {exc}")
+                        await self._leave_fastvc_if_active(client, chat_id)
+                if not swapped_fastvc:
+                    await self._leave_fastvc_if_active(client, chat_id)
+                    stream = self._build_stream(file_path, video=video)
+                    try:
+                        await client.play(chat_id, stream)
+                    except Exception:
+                        thumb_task.cancel()
+                        return await app.send_message(
+                            original_chat_id,
+                            text=_["call_6"],
+                        )
                 img = await thumb_task
                 button = stream_markup(_, chat_id)
                 try:
@@ -491,21 +632,36 @@ class Call:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "tg"
             else:
-                stream = self._build_stream(queued, video=video)
                 thumb_task = (
                     asyncio.create_task(gen_thumb(videoid))
                     if videoid not in ("telegram", "soundcloud")
                     else None
                 )
-                try:
-                    await client.play(chat_id, stream)
-                except Exception:
-                    if thumb_task:
-                        thumb_task.cancel()
-                    return await app.send_message(
-                        original_chat_id,
-                        text=_["call_6"],
-                    )
+                fvc = self._get_fastvc(client)
+                swapped_fastvc = False
+                if fvc is not None and not video and self._is_http_url(queued):
+                    try:
+                        if chat_id in self._fastvc_chats:
+                            await fvc.change_stream(chat_id, queued, is_video=False)
+                        else:
+                            await fvc.join_and_play(chat_id, queued, is_video=False)
+                            self._fastvc_chats.add(chat_id)
+                        swapped_fastvc = True
+                    except Exception as exc:
+                        LOGGER(__name__).warning(f"FastVC queued fallback in {chat_id}: {exc}")
+                        await self._leave_fastvc_if_active(client, chat_id)
+                if not swapped_fastvc:
+                    await self._leave_fastvc_if_active(client, chat_id)
+                    stream = self._build_stream(queued, video=video)
+                    try:
+                        await client.play(chat_id, stream)
+                    except Exception:
+                        if thumb_task:
+                            thumb_task.cancel()
+                        return await app.send_message(
+                            original_chat_id,
+                            text=_["call_6"],
+                        )
                 if videoid == "telegram":
                     button = stream_markup(_, chat_id)
                     run = await app.send_photo(
@@ -565,18 +721,45 @@ class Call:
 
     async def start(self):
         LOGGER(__name__).info("Starting PyTgCalls Client...\n")
-        for client in self._active_clients():
+        for ub, client in self._client_pairs():
             await client.start()
+            if FastVC is not None and self._fastvc_enabled:
+                def _make_end_cb(cl):
+                    async def _on_end(chat_id: int, _is_video: bool):
+                        if chat_id in self._fastvc_chats:
+                            await self.change_stream(cl, chat_id)
+                    return _on_end
+
+                def _make_disc_cb(cl):
+                    async def _on_disc(chat_id: int):
+                        if chat_id in self._fastvc_chats:
+                            await _clear_(chat_id)
+                            await self._leave_fastvc_if_active(cl, chat_id)
+                    return _on_disc
+
+                try:
+                    self._fastvc_by_client[id(client)] = FastVC(
+                        ub,
+                        on_stream_end=_make_end_cb(client),
+                        on_disconnect=_make_disc_cb(client),
+                    )
+                    LOGGER(__name__).info("FastVC accelerator enabled for assistant")
+                except Exception as exc:
+                    LOGGER(__name__).warning(f"FastVC disabled (using PyTgCalls): {exc}")
 
     async def decorators(self):
         for client in self._active_clients():
             @client.on_update(chat_update(ChatUpdate.Status.LEFT_CALL))
             async def stream_services_handler(_, update: Update):
+                if update.chat_id in self._fastvc_chats:
+                    return
                 await self.stop_stream(update.chat_id)
 
             @client.on_update(stream_end())
             async def stream_end_handler1(cl, update: Update):
                 if not isinstance(update, StreamEnded):
+                    return
+                if update.chat_id in self._fastvc_chats:
                     return
                 await self.change_stream(cl, update.chat_id)
 

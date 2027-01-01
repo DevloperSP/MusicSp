@@ -22,6 +22,7 @@ kurigram[fast]>=2.2.17,<2.3.0
 kuricrypt>=0.1.0,<0.2.0
 py-tgcalls==3.0.1
 ntgcalls==3.0.7
+fastvc
 spotipy
 unidecode
 
