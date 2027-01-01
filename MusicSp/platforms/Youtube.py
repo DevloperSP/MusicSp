@@ -26,6 +26,29 @@ API_KEY = (
 )
 
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_DUR_RE = re.compile(r"^\d{1,2}(?::\d{2}){1,2}$")
+_WEB_REMIX_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+_WEB_REMIX_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    "Origin": "https://music.youtube.com",
+    "Referer": "https://music.youtube.com/",
+}
+_VARIANT_TERMS = (
+    "remix",
+    "slowed",
+    "reverb",
+    "lofi",
+    "lo-fi",
+    "live",
+    "cover",
+    "status",
+    "karaoke",
+    "instrumental",
+    "8d",
+    "mashup",
+    "unplugged",
+    "acoustic",
+)
 _http_session: aiohttp.ClientSession | None = None
 _http_session_loop: asyncio.AbstractEventLoop | None = None
 _heartbeat_task: asyncio.Task | None = None
@@ -85,13 +108,19 @@ async def _get_http_session() -> aiohttp.ClientSession:
 async def _heartbeat_loop():
     while True:
         try:
+            session = await _get_http_session()
             if API_URL:
-                session = await _get_http_session()
                 async with session.get(
                     f"{API_URL}/health",
                     timeout=aiohttp.ClientTimeout(total=8, connect=5),
                 ) as resp:
                     await resp.read()
+            async with session.get(
+                "https://music.youtube.com/generate_204",
+                headers=_WEB_REMIX_HEADERS,
+                timeout=aiohttp.ClientTimeout(total=5, connect=3),
+            ) as resp:
+                await resp.read()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -240,6 +269,119 @@ async def _api_resolve(target: str, bypass: bool = False) -> dict | None:
             _inflight_resolves.pop(key, None)
 
 
+def _is_variant_query(query: str) -> bool:
+    low = str(query or "").lower()
+    return any(term in low for term in _VARIANT_TERMS)
+
+
+def _extract_web_remix_items(node, out: list[dict], limit: int = 1):
+    if len(out) >= limit:
+        return
+    if isinstance(node, dict):
+        item = node.get("musicResponsiveListItemRenderer")
+        if isinstance(item, dict):
+            vid = str((item.get("playlistItemData") or {}).get("videoId") or "").strip()
+            if not vid:
+                vid = str(
+                    (
+                        (
+                            (
+                                (item.get("overlay") or {}).get("musicItemThumbnailOverlayRenderer")
+                                or {}
+                            ).get("content")
+                            or {}
+                        ).get("musicPlayButtonRenderer")
+                        or {}
+                    )
+                    .get("playNavigationEndpoint", {})
+                    .get("watchEndpoint", {})
+                    .get("videoId")
+                    or ""
+                ).strip()
+            if _YT_ID_RE.match(vid):
+                flex = item.get("flexColumns") or []
+                title = ""
+                if flex:
+                    runs = (
+                        ((flex[0].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text") or {}).get("runs")
+                        or []
+                    )
+                    if runs:
+                        title = str(runs[0].get("text") or "").strip()
+                dur_min = "0:00"
+                if len(flex) > 1:
+                    sub_runs = (
+                        ((flex[1].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text") or {}).get("runs")
+                        or []
+                    )
+                    for run in reversed(sub_runs):
+                        txt = str(run.get("text") or "").strip()
+                        if _DUR_RE.match(txt):
+                            dur_min = txt
+                            break
+                thumbs = (
+                    ((item.get("thumbnail") or {}).get("musicThumbnailRenderer") or {})
+                    .get("thumbnail", {})
+                    .get("thumbnails")
+                    or []
+                )
+                thumb = str(thumbs[-1].get("url") or "").split("?")[0] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+                out.append(
+                    {
+                        "title": title,
+                        "link": f"https://www.youtube.com/watch?v={vid}",
+                        "vidid": vid,
+                        "duration_min": dur_min,
+                        "thumb": thumb,
+                    }
+                )
+                if len(out) >= limit:
+                    return
+        for val in node.values():
+            _extract_web_remix_items(val, out, limit)
+            if len(out) >= limit:
+                return
+    elif isinstance(node, list):
+        for val in node:
+            _extract_web_remix_items(val, out, limit)
+            if len(out) >= limit:
+                return
+
+
+async def _web_remix_search(query: str, limit: int = 1) -> list[dict]:
+    trimmed = str(query or "").strip()
+    if not trimmed or len(trimmed) > 200 or _is_variant_query(trimmed):
+        return []
+    payload = {
+        "query": trimmed,
+        "params": "EgWKAQIIAWoMEAMQBBAJEAoQBRAV",
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20260213.01.00",
+                "gl": "SG",
+                "hl": "en",
+            }
+        },
+    }
+    try:
+        session = await _get_http_session()
+        async with session.post(
+            _WEB_REMIX_URL,
+            json=payload,
+            headers=_WEB_REMIX_HEADERS,
+            timeout=aiohttp.ClientTimeout(total=1.2, connect=0.8),
+        ) as resp:
+            if resp.status != 200:
+                return []
+            data = await resp.json(content_type=None)
+    except Exception:
+        return []
+    items: list[dict] = []
+    _extract_web_remix_items(data, items, limit=limit)
+    return items
+
+
 async def _api_search(query: str, limit: int = 1) -> list[dict]:
     if not API_URL or not query:
         return []
@@ -371,6 +513,10 @@ class YouTubeAPI:
                 }
                 return details, vidid
         else:
+            direct_hits = await _web_remix_search(raw, limit=1)
+            if direct_hits:
+                top = direct_hits[0]
+                return top, top["vidid"]
             hits = await _api_search(raw, limit=1)
             if hits:
                 top = hits[0]
@@ -528,6 +674,10 @@ class YouTubeAPI:
         if videoid:
             link = self.base + link
         link = _normalize_yt_link(link)
+        direct_hits = await _web_remix_search(link, limit=10)
+        if direct_hits and query_type < len(direct_hits):
+            item = direct_hits[query_type]
+            return item["title"], item["duration_min"], item["thumb"], item["vidid"]
         hits = await _api_search(link, limit=10)
         if hits and query_type < len(hits):
             item = hits[query_type]
