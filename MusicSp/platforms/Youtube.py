@@ -53,9 +53,12 @@ _HEARTBEAT_INTERVAL = 25
 
 
 def _api_headers() -> dict[str, str]:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    }
     if API_KEY:
-        return {"X-API-Key": str(API_KEY).strip()}
-    return {}
+        headers["X-API-Key"] = str(API_KEY).strip()
+    return headers
 
 
 def _with_api_key(raw_url: str) -> str:
@@ -217,19 +220,28 @@ async def _fetch_resolve(target: str) -> dict | None:
         params = {"q": target_str}
     if API_KEY:
         params["key"] = str(API_KEY).strip()
-    try:
-        session = await _get_http_session()
-        async with session.get(
-            f"{API_URL}/api/resolve",
-            params=params,
-            headers=_api_headers(),
-            timeout=aiohttp.ClientTimeout(total=15, connect=6),
-        ) as resp:
-            if resp.status != 200:
-                return None
-            data = await resp.json(content_type=None)
-    except Exception:
-        return None
+    data = None
+    for attempt in range(2):
+        try:
+            session = await _get_http_session()
+            async with session.get(
+                f"{API_URL}/api/resolve",
+                params=params,
+                headers=_api_headers(),
+                timeout=aiohttp.ClientTimeout(total=15, connect=6),
+            ) as resp:
+                if resp.status in (502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(0.35)
+                    continue
+                if resp.status != 200:
+                    return None
+                data = await resp.json(content_type=None)
+                break
+        except Exception:
+            if attempt == 0:
+                await asyncio.sleep(0.35)
+                continue
+            return None
     if not isinstance(data, dict) or not data.get("ok"):
         return None
     _resolve_cache_set(target_str, data)
@@ -378,19 +390,28 @@ async def _api_search(query: str, limit: int = 1) -> list[dict]:
     params = {"q": str(query).strip(), "limit": str(limit)}
     if API_KEY:
         params["key"] = str(API_KEY).strip()
-    try:
-        session = await _get_http_session()
-        async with session.get(
-            f"{API_URL}/api/search",
-            params=params,
-            headers=_api_headers(),
-            timeout=aiohttp.ClientTimeout(total=10, connect=5),
-        ) as resp:
-            if resp.status != 200:
-                return []
-            data = await resp.json(content_type=None)
-    except Exception:
-        return []
+    data = None
+    for attempt in range(2):
+        try:
+            session = await _get_http_session()
+            async with session.get(
+                f"{API_URL}/api/search",
+                params=params,
+                headers=_api_headers(),
+                timeout=aiohttp.ClientTimeout(total=10, connect=5),
+            ) as resp:
+                if resp.status in (502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(0.35)
+                    continue
+                if resp.status != 200:
+                    return []
+                data = await resp.json(content_type=None)
+                break
+        except Exception:
+            if attempt == 0:
+                await asyncio.sleep(0.35)
+                continue
+            return []
     if not isinstance(data, dict) or not data.get("ok"):
         return []
     results = data.get("results")
@@ -490,7 +511,14 @@ class YouTubeAPI:
         if raw.startswith(("http://", "https://")):
             data = await _api_resolve(raw)
             if data:
+                platform = str(data.get("platform") or "").lower()
                 vidid = str(data.get("video_id") or data.get("id") or "").strip()
+                title = str(data.get("title") or "").strip()
+                artist = str(data.get("artist") or data.get("author") or "").strip()
+                if (platform == "spotify" or "open.spotify.com" in raw) and title:
+                    yt_match = await self._search_top_track(f"{title} {artist}".strip())
+                    if yt_match:
+                        return yt_match
                 raw_dur = data.get("duration")
                 if isinstance(raw_dur, str) and ":" in raw_dur:
                     dur_min = raw_dur
@@ -498,7 +526,7 @@ class YouTubeAPI:
                     dur_min = seconds_to_duration(raw_dur or data.get("duration_sec") or 0)
                 thumb = str(data.get("thumbnail") or "").split("?")[0]
                 details = {
-                    "title": str(data.get("title") or ""),
+                    "title": title,
                     "link": f"{self.base}{vidid}" if vidid else raw,
                     "vidid": vidid,
                     "duration_min": dur_min,
