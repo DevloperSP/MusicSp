@@ -10,10 +10,9 @@ from pyrogram.enums import MessageEntityType
 from pyrogram.types import Message
 from py_yt import Playlist, VideosSearch
 
-import config
+API_URL = os.environ.get("API_URL", "https://api.iloveyousufiya.xyz").rstrip("/")
 
-API_URL = (config.API_URL or "https://api.iloveyousufiya.xyz").rstrip("/")
-API_KEY = config.API_KEY or os.environ.get("API_KEY") or "vx_live_4fddec3eb119a5c5db9a6c626a2ee141113c6b69a0165bee"
+API_KEY = os.environ.get("API_KEY", "YOUR_API_KEY")
 
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _DUR_RE = re.compile(r"^\d{1,2}(?::\d{2}){1,2}$")
@@ -52,12 +51,18 @@ _TRACK_CACHE_MAX = 500
 _HEARTBEAT_INTERVAL = 25
 
 
+def _get_api_key() -> str:
+    key = str(API_KEY or "").strip()
+    return "" if not key or key == "YOUR_API_KEY" else key
+
+
 def _api_headers() -> dict[str, str]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
     }
-    if API_KEY:
-        headers["X-API-Key"] = str(API_KEY).strip()
+    key = _get_api_key()
+    if key:
+        headers["X-API-Key"] = key
     return headers
 
 
@@ -65,7 +70,8 @@ def _with_api_key(raw_url: str) -> str:
     if not raw_url:
         return ""
     full = urljoin(f"{API_URL}/", str(raw_url).strip())
-    if not API_KEY:
+    key = _get_api_key()
+    if not key:
         return full
     parsed = urlsplit(full)
     api_host = urlsplit(API_URL).netloc.lower()
@@ -74,7 +80,7 @@ def _with_api_key(raw_url: str) -> str:
     q_items = parse_qsl(parsed.query, keep_blank_values=True)
     if any(k.lower() in ("key", "api_key") for k, _ in q_items):
         return full
-    q_items.append(("key", str(API_KEY).strip()))
+    q_items.append(("key", key))
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(q_items), parsed.fragment))
 
 
@@ -218,8 +224,9 @@ async def _fetch_resolve(target: str) -> dict | None:
         params = {"v": target_str}
     else:
         params = {"q": target_str}
-    if API_KEY:
-        params["key"] = str(API_KEY).strip()
+    key = _get_api_key()
+    if key:
+        params["key"] = key
     data = None
     for attempt in range(2):
         try:
@@ -389,8 +396,9 @@ async def _api_search(query: str, limit: int = 1) -> list[dict]:
     if not API_URL or not query:
         return []
     params = {"q": str(query).strip(), "limit": str(limit)}
-    if API_KEY:
-        params["key"] = str(API_KEY).strip()
+    key = _get_api_key()
+    if key:
+        params["key"] = key
     data = None
     for attempt in range(2):
         try:
