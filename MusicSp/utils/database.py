@@ -159,7 +159,7 @@ async def group_assistant(self, chat_id: int) -> int:
 
 async def is_skipmode(chat_id: int) -> bool:
     mode = skipmode.get(chat_id)
-    if not mode:
+    if mode is None:
         user = await skipdb.find_one({"chat_id": chat_id})
         if not user:
             skipmode[chat_id] = True
@@ -386,7 +386,7 @@ async def check_nonadmin_chat(chat_id: int) -> bool:
 
 async def is_nonadmin_chat(chat_id: int) -> bool:
     mode = nonadmin.get(chat_id)
-    if not mode:
+    if mode is None:
         user = await authdb.find_one({"chat_id": chat_id})
         if not user:
             nonadmin[chat_id] = False

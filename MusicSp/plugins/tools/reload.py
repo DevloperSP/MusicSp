@@ -70,13 +70,14 @@ async def restartbot(client, message: Message, _):
         pass
     chat_id = await get_cmode(message.chat.id)
     if chat_id:
+        got = None
         try:
             got = await app.get_chat(chat_id)
         except:
             pass
         userbot = await get_assistant(chat_id)
         try:
-            if got.username:
+            if got and got.username:
                 await userbot.resolve_peer(got.username)
             else:
                 await userbot.resolve_peer(chat_id)
@@ -90,7 +91,7 @@ async def restartbot(client, message: Message, _):
     return await mystic.edit_text(_["reload_5"].format(app.mention))
 
 
-@app.on_callback_query(filters.regex("close") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^close$") & ~BANNED_USERS)
 async def close_menu(_, CallbackQuery):
     try:
         await CallbackQuery.answer()

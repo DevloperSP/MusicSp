@@ -39,7 +39,7 @@ async def stream(
         count = 0
         for search in result:
             if int(count) == config.PLAYLIST_FETCH_LIMIT:
-                continue
+                break
             try:
                 (
                     title,

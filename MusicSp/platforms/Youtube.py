@@ -10,9 +10,11 @@ from pyrogram.enums import MessageEntityType
 from pyrogram.types import Message
 from py_yt import Playlist, VideosSearch
 
-API_URL = os.environ.get("API_URL", "https://api.iloveyousufiya.xyz").rstrip("/")
+import config
 
-API_KEY = os.environ.get("API_KEY", "YOUR_API_KEY")
+API_URL = (os.environ.get("API_URL") or config.API_URL or "https://api.iloveyousufiya.xyz").rstrip("/")
+
+API_KEY = os.environ.get("API_KEY") or config.API_KEY or "YOUR_API_KEY"
 
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _DUR_RE = re.compile(r"^\d{1,2}(?::\d{2}){1,2}$")
@@ -359,7 +361,7 @@ def _extract_web_remix_items(node, out: list[dict], limit: int = 1):
 
 async def _web_remix_search(query: str, limit: int = 1, video: bool = False) -> list[dict]:
     trimmed = str(query or "").strip()
-    if not trimmed or len(trimmed) > 200 or _is_variant_query(trimmed):
+    if not trimmed or len(trimmed) > 200 or (not video and _is_variant_query(trimmed)):
         return []
     params = "EgWKAQIQAWoMEAMQBBAJEAoQBRAV" if video else "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
     payload = {
@@ -436,35 +438,52 @@ def _pick_stream_url(data: dict, media_type: str, target_height: int | None = No
     best_muxed = data.get("best_muxed") if isinstance(data.get("best_muxed"), dict) else {}
     best_video = data.get("best_video") if isinstance(data.get("best_video"), dict) else {}
     video_streams = data.get("video_streams") if isinstance(data.get("video_streams"), list) else []
+
+    def _entry_url(entry: dict) -> str:
+        return str(entry.get("proxy_url") or entry.get("url") or "").strip()
+
     if media_type == "video":
-        picked = None
+        raw = ""
         if target_height:
             needle = f"{int(target_height)}p"
             picked = next(
-                (v for v in video_streams if isinstance(v, dict) and v.get("has_audio") and needle in str(v.get("quality") or v.get("quality_label") or "")),
+                (
+                    v for v in video_streams
+                    if isinstance(v, dict)
+                    and v.get("has_audio")
+                    and needle in str(v.get("quality") or v.get("quality_label") or "")
+                    and _entry_url(v)
+                ),
                 None,
             )
-        if not picked and best_muxed:
-            picked = best_muxed
-        if not picked:
+            if picked:
+                raw = _entry_url(picked)
+        if not raw and best_muxed and best_muxed.get("has_audio", True):
+            raw = _entry_url(best_muxed)
+        if not raw:
             picked = next(
-                (v for v in video_streams if isinstance(v, dict) and v.get("has_audio")),
+                (v for v in video_streams if isinstance(v, dict) and v.get("has_audio") and _entry_url(v)),
                 None,
             )
-        if not picked and target_height:
+            if picked:
+                raw = _entry_url(picked)
+        if not raw:
+            raw = str(data.get("stream_video_url") or nested_stream.get("video") or "").strip()
+        if not raw and target_height:
             needle = f"{int(target_height)}p"
             picked = next(
-                (v for v in video_streams if isinstance(v, dict) and needle in str(v.get("quality") or v.get("quality_label") or "")),
+                (
+                    v for v in video_streams
+                    if isinstance(v, dict)
+                    and needle in str(v.get("quality") or v.get("quality_label") or "")
+                    and _entry_url(v)
+                ),
                 None,
             )
-        if not picked and best_video:
-            picked = best_video
-        if isinstance(picked, dict):
-            raw = picked.get("proxy_url") or picked.get("url")
-        else:
-            raw = data.get("stream_video_url") or nested_stream.get("video")
-        if not raw:
-            raw = data.get("stream_video_url") or nested_stream.get("video")
+            if picked:
+                raw = _entry_url(picked)
+        if not raw and best_video:
+            raw = _entry_url(best_video)
     else:
         raw = (
             data.get("stream_audio_url")
@@ -479,7 +498,7 @@ def _pick_stream_url(data: dict, media_type: str, target_height: int | None = No
     return _with_api_key(str(raw))
 
 
-async def _api_stream_url(link: str, media_type: str) -> str | None:
+async def _api_stream_url(link: str, media_type: str, target_height: int | None = None) -> str | None:
     raw = str(link or "").strip()
     if not raw:
         return None
@@ -491,7 +510,7 @@ async def _api_stream_url(link: str, media_type: str) -> str | None:
     data = await _api_resolve(target)
     if not data:
         return None
-    return _pick_stream_url(data, media_type)
+    return _pick_stream_url(data, media_type, target_height=target_height)
 
 
 async def download_song(link: str) -> str | None:
@@ -499,7 +518,7 @@ async def download_song(link: str) -> str | None:
 
 
 async def download_video(link: str) -> str | None:
-    return await _api_stream_url(link, "video")
+    return await _api_stream_url(link, "video", target_height=720)
 
 
 class YouTubeAPI:
@@ -696,7 +715,8 @@ class YouTubeAPI:
         track_details, vidid = found
         self._cache_store(cache_key, track_details, vidid)
         if vidid:
-            self._cache_store(self.base + vidid, track_details, vidid)
+            vid_key = f"v:{self.base + vidid}" if video else self.base + vidid
+            self._cache_store(vid_key, track_details, vidid)
         return track_details, vidid
 
     async def formats(self, link: str, videoid: Union[bool, str] = None):

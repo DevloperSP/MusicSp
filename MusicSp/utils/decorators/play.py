@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from pyrogram.enums import ChatMemberStatus
 from pyrogram.errors import (
@@ -199,7 +200,7 @@ def PlayWrapper(command):
                     if message.from_user.id not in admins:
                         return await message.reply_text(_["play_4"])
 
-        if cmd.startswith("v") or "vplay" in cmd or "-v" in (message.text or ""):
+        if cmd.startswith("v") or "vplay" in cmd or re.search(r"(?:^|\s)-v(?:\s|$)", message.text or ""):
             video = True
         else:
             video = None

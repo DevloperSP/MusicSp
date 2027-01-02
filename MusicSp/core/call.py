@@ -70,7 +70,10 @@ counter = {}
 
 
 async def _clear_(chat_id):
+    items = list(db.get(chat_id) or [])
     db[chat_id] = []
+    for item in items:
+        await auto_clean(item)
     await remove_active_video_chat(chat_id)
     await remove_active_chat(chat_id)
 
@@ -185,22 +188,18 @@ class Call:
         video: Union[bool, str] = False,
         ffmpeg_parameters: str | None = None,
     ) -> MediaStream:
-        params = ffmpeg_parameters
-        if str(link).startswith(("http://", "https://")):
-            fast_net = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 -probesize 32768 -analyzeduration 0 -fflags +nobuffer"
-            params = f"{fast_net} {params}" if params else fast_net
         if video:
             return MediaStream(
                 link,
                 audio_parameters=AudioQuality.HIGH,
                 video_parameters=VideoQuality.HD_720p,
-                ffmpeg_parameters=params,
+                ffmpeg_parameters=ffmpeg_parameters,
             )
         return MediaStream(
             link,
             audio_parameters=AudioQuality.HIGH,
             video_flags=MediaStream.Flags.IGNORE,
-            ffmpeg_parameters=params,
+            ffmpeg_parameters=ffmpeg_parameters,
         )
 
     @staticmethod
@@ -267,7 +266,7 @@ class Call:
             os.makedirs(chatdir, exist_ok=True)
             out = os.path.join(chatdir, base)
             if not os.path.isfile(out):
-                speed_map = {"0.5": 2.0, "0.75": 1.35, "1.5": 0.68, "2.0": 0.5}
+                speed_map = {"0.5": 2.0, "0.75": 1.3333, "1.5": 0.6667, "2.0": 0.5}
                 vs = speed_map.get(str(speed), 1.0)
                 if playing[0]["streamtype"] == "video":
                     cmd = [
@@ -298,6 +297,12 @@ class Call:
                     stderr=asyncio.subprocess.PIPE,
                 )
                 await proc.communicate()
+                if proc.returncode != 0 or not os.path.isfile(out):
+                    try:
+                        os.remove(out)
+                    except OSError:
+                        pass
+                    raise AssistantErr("Failed to adjust playback speed.")
         else:
             out = file_path
 
@@ -361,6 +366,7 @@ class Call:
                 else:
                     await fvc.join_and_play(chat_id, link, is_video=False)
                     self._fastvc_chats.add(chat_id)
+                await remove_active_video_chat(chat_id)
                 self._schedule_prefetch(chat_id)
                 return
             except Exception as exc:
@@ -369,6 +375,10 @@ class Call:
         await self._leave_fastvc_if_active(assistant, chat_id)
         stream = self._build_stream(link, video=bool(video))
         await assistant.play(chat_id, stream)
+        if video:
+            await add_active_video_chat(chat_id)
+        else:
+            await remove_active_video_chat(chat_id)
         self._schedule_prefetch(chat_id)
 
     async def seek_stream(self, chat_id, file_path, to_seek, duration, mode):
@@ -523,6 +533,10 @@ class Call:
                 db[chat_id][0]["speed_path"] = None
                 db[chat_id][0]["speed"] = 1.0
             video = str(streamtype) == "video"
+            if video:
+                await add_active_video_chat(chat_id)
+            else:
+                await remove_active_video_chat(chat_id)
 
             if "live_" in queued:
                 n, link = await YouTube.video(videoid, True)
@@ -531,6 +545,7 @@ class Call:
                         original_chat_id,
                         text=_["call_6"],
                     )
+                await self._leave_fastvc_if_active(client, chat_id)
                 stream = self._build_stream(link, video=video)
                 try:
                     await client.play(chat_id, stream)
@@ -614,6 +629,7 @@ class Call:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "stream"
             elif "index_" in queued:
+                await self._leave_fastvc_if_active(client, chat_id)
                 stream = self._build_stream(videoid, video=(str(streamtype) == "video"))
                 try:
                     await client.play(chat_id, stream)

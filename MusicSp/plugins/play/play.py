@@ -1,5 +1,6 @@
 import asyncio
 import random
+import re
 import string
 
 from pyrogram import filters
@@ -86,8 +87,7 @@ async def play_commnd(
     if not audio_telegram and not video_telegram and not url and len(message.command) >= 2:
         slider = True
         query = message.text.split(None, 1)[1]
-        if "-v" in query:
-            query = query.replace("-v", "").strip()
+        query = re.sub(r"(?:^|\s)-v(?=\s|$)", " ", query).strip()
         mystic, track_res = await asyncio.gather(
             message.reply_text(_["play_2"].format(channel) if channel else _["play_1"]),
             YouTube.track(query, video=bool(video)),
@@ -261,7 +261,7 @@ async def play_commnd(
                 streamtype = "playlist"
                 plist_type = "spartist"
                 img = config.SPOTIFY_ARTIST_IMG_URL
-                cap = _["play_11"].format(message.from_user.first_name)
+                cap = _["play_11"].format(app.mention, message.from_user.mention)
             else:
                 return await mystic.edit_text(_["play_15"])
         elif await Apple.valid(url):
@@ -328,7 +328,7 @@ async def play_commnd(
             try:
                 await DevSp.stream_call(url)
             except NoActiveGroupCall:
-                await mystic.edit_text(_["black_9"])
+                await mystic.edit_text(_["call_8"])
                 return await app.send_message(
                     chat_id=config.LOG_GROUP_ID,
                     text=_["play_17"],
@@ -514,7 +514,7 @@ async def play_music(client, CallbackQuery, _):
             CallbackQuery.from_user.id,
             mode,
             "c" if cplay == "c" else "g",
-            "f" if fplay else "d",
+            "f" if fplay == "f" else "d",
         )
         return await mystic.edit_text(
             _["play_13"],
@@ -586,9 +586,12 @@ async def play_playlists_command(client, CallbackQuery, _):
         _["play_2"].format(channel) if channel else _["play_1"]
     )
     videoid = lyrical.get(videoid)
+    if not videoid:
+        return await mystic.edit_text(_["play_3"])
     video = True if mode == "v" else None
     ffplay = True if fplay == "f" else None
     spotify = True
+    result = None
     if ptype == "yt":
         spotify = False
         try:
@@ -600,26 +603,30 @@ async def play_playlists_command(client, CallbackQuery, _):
             )
         except:
             return await mystic.edit_text(_["play_3"])
-    if ptype == "spplay":
+    elif ptype == "spplay":
         try:
             result, spotify_id = await Spotify.playlist(videoid)
         except:
             return await mystic.edit_text(_["play_3"])
-    if ptype == "spalbum":
+    elif ptype == "spalbum":
         try:
             result, spotify_id = await Spotify.album(videoid)
         except:
             return await mystic.edit_text(_["play_3"])
-    if ptype == "spartist":
+    elif ptype == "spartist":
         try:
             result, spotify_id = await Spotify.artist(videoid)
         except:
             return await mystic.edit_text(_["play_3"])
-    if ptype == "apple":
+    elif ptype == "apple":
         try:
             result, apple_id = await Apple.playlist(videoid, True)
         except:
             return await mystic.edit_text(_["play_3"])
+    else:
+        return await mystic.edit_text(_["play_3"])
+    if not result:
+        return await mystic.edit_text(_["play_3"])
     try:
         await stream(
             _,
