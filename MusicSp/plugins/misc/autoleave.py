@@ -63,13 +63,22 @@ async def auto_end():
             keys_to_remove = []
             nocall = False
             for chat_id in chatss:
+                timer = autoend.get(chat_id)
+                if isinstance(timer, datetime) and datetime.now() < timer:
+                    continue
                 try:
-                    users = len(await DevSp.call_listeners(chat_id))
+                    participants = await DevSp.call_listeners(chat_id)
+                    if participants is None:
+                        continue
+                    users = len(participants)
                 except (NoActiveGroupCall, NotInCallError):
                     users = 1
                     nocall = True
                 except Exception:
                     users = 100
+                if users > 1:
+                    keys_to_remove.append(chat_id)
+                    continue
                 if users <= 1:
                     await set_loop(chat_id, 0)
                     keys_to_remove.append(chat_id)

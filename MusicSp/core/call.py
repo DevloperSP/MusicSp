@@ -88,11 +88,11 @@ class Call:
         self._ended_guard: dict[int, tuple[int, float]] = {}
         self._fastvc_by_client: dict[int, object] = {}
         self._fastvc_chats: set[int] = set()
-        self._fastvc_enabled = os.getenv("USE_FASTVC", "1").strip().lower() not in (
-            "0",
-            "false",
-            "no",
-            "off",
+        self._fastvc_enabled = os.getenv("USE_FASTVC", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
         )
 
         self.userbot1, self.one = self._create_client("DevSpCall1", config.STRING1)
@@ -409,7 +409,9 @@ class Call:
             fvc = self._get_fastvc(assistant)
             if fvc is not None:
                 cnt = await fvc.participant_count(chat_id)
-                return [None] * (cnt or 0)
+                if cnt is None:
+                    return None
+                return [None] * cnt
         participants = await assistant.get_participants(chat_id)
         return participants or []
 
@@ -467,9 +469,12 @@ class Call:
             counter[chat_id] = {}
             try:
                 participants = await self.call_listeners(chat_id)
-                users = len(participants) if participants else 0
-                if users <= 1:
-                    autoend[chat_id] = datetime.now() + timedelta(minutes=1)
+                if participants is not None:
+                    users = len(participants)
+                    if users <= 1:
+                        autoend[chat_id] = datetime.now() + timedelta(minutes=1)
+                    else:
+                        autoend.pop(chat_id, None)
             except Exception:
                 pass
 
