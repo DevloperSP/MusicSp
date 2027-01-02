@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import os
 import re
 import time
@@ -44,6 +45,7 @@ _http_session: aiohttp.ClientSession | None = None
 _http_session_loop: asyncio.AbstractEventLoop | None = None
 _heartbeat_task: asyncio.Task | None = None
 _inflight_resolves: dict[str, asyncio.Task] = {}
+_inflight_downloads: dict[str, asyncio.Task] = {}
 _resolve_cache: dict[str, tuple[float, dict]] = {}
 _track_cache: dict[str, tuple[float, dict, str]] = {}
 _RESOLVE_CACHE_TTL = 600
@@ -51,6 +53,11 @@ _RESOLVE_CACHE_MAX = 500
 _TRACK_CACHE_TTL = 1800
 _TRACK_CACHE_MAX = 500
 _HEARTBEAT_INTERVAL = 25
+_DOWNLOAD_DIR = "downloads"
+_DOWNLOAD_FIRST = os.environ.get("DOWNLOAD_FIRST", "1").strip().lower() not in ("0", "false", "no", "off")
+_MAX_AUDIO_DL_BYTES = 120 * 1024 * 1024
+_MAX_VIDEO_DL_BYTES = 250 * 1024 * 1024
+_MIN_MEDIA_BYTES = 4096
 
 
 def _get_api_key() -> str:
@@ -513,6 +520,154 @@ async def _api_stream_url(link: str, media_type: str, target_height: int | None 
     return _pick_stream_url(data, media_type, target_height=target_height)
 
 
+def _media_ext_from_ct(content_type: str, media_type: str) -> str:
+    ct = str(content_type or "").lower()
+    if media_type == "video":
+        return "webm" if "webm" in ct else "mp4"
+    if "mpeg" in ct or "mp3" in ct:
+        return "mp3"
+    if "mp4" in ct or "m4a" in ct or "aac" in ct:
+        return "m4a"
+    if "ogg" in ct:
+        return "ogg"
+    return "webm"
+
+
+def _local_cache_stem(link: str, media_type: str) -> str:
+    vid = _extract_video_id(link)
+    if vid and _YT_ID_RE.match(vid) and not any(tag in vid for tag in ("vid_", "live_", "index_")):
+        safe = vid
+    else:
+        safe = hashlib.sha1(str(link or "").encode("utf-8", errors="ignore")).hexdigest()[:16]
+    return f"{safe}_v" if media_type == "video" else safe
+
+
+def _find_cached_media(stem: str, media_type: str) -> str | None:
+    exts = ("mp4", "webm") if media_type == "video" else ("webm", "m4a", "mp3", "ogg")
+    for ext in exts:
+        candidate = os.path.join(_DOWNLOAD_DIR, f"{stem}.{ext}")
+        try:
+            if os.path.isfile(candidate) and os.path.getsize(candidate) >= _MIN_MEDIA_BYTES:
+                return candidate
+        except OSError:
+            pass
+    return None
+
+
+async def _fetch_to_file(url: str, stem: str, media_type: str) -> str | None:
+    os.makedirs(_DOWNLOAD_DIR, exist_ok=True)
+    cached = _find_cached_media(stem, media_type)
+    if cached:
+        return cached
+    max_bytes = _MAX_VIDEO_DL_BYTES if media_type == "video" else _MAX_AUDIO_DL_BYTES
+    timeout_total = 180 if media_type == "video" else 90
+    part_path = os.path.join(_DOWNLOAD_DIR, f"{stem}.part")
+    ext = "mp4" if media_type == "video" else "webm"
+    written = 0
+    expected_total: int | None = None
+    try:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+        session = await _get_http_session()
+        with open(part_path, "wb") as fp:
+            for attempt in range(4):
+                req_headers = _api_headers()
+                if written > 0:
+                    req_headers["Range"] = f"bytes={written}-"
+                try:
+                    async with session.get(
+                        url,
+                        headers=req_headers,
+                        timeout=aiohttp.ClientTimeout(total=timeout_total, connect=8, sock_read=20),
+                    ) as resp:
+                        if resp.status not in (200, 206):
+                            if attempt < 3 and resp.status in (429, 500, 502, 503, 504):
+                                await asyncio.sleep(0.4 * (attempt + 1))
+                                continue
+                            return None
+                        if written > 0 and resp.status != 206:
+                            return None
+                        ct = str(resp.headers.get("Content-Type") or "").lower()
+                        if any(bad in ct for bad in ("text/", "application/json", "html", "xml")):
+                            return None
+                        if written == 0:
+                            ext = _media_ext_from_ct(ct, media_type)
+                            cl_raw = resp.headers.get("Content-Length")
+                            if cl_raw and cl_raw.isdigit():
+                                total_val = int(cl_raw)
+                                if total_val > max_bytes:
+                                    return None
+                                if total_val > 0:
+                                    expected_total = total_val
+                        cr_raw = str(resp.headers.get("Content-Range") or "")
+                        if "/" in cr_raw:
+                            tail = cr_raw.rsplit("/", 1)[-1].strip()
+                            if tail.isdigit():
+                                total_val = int(tail)
+                                if total_val > max_bytes:
+                                    return None
+                                if total_val > 0:
+                                    expected_total = total_val
+                        async for chunk in resp.content.iter_chunked(131072):
+                            if not chunk:
+                                continue
+                            if written + len(chunk) > max_bytes:
+                                return None
+                            fp.write(chunk)
+                            written += len(chunk)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if attempt < 3 and written > 0:
+                        await asyncio.sleep(0.35 * (attempt + 1))
+                        continue
+                    if attempt < 1:
+                        await asyncio.sleep(0.35)
+                        continue
+                    return None
+                if expected_total is None or written >= expected_total:
+                    break
+                if attempt < 3:
+                    await asyncio.sleep(0.3)
+        if written < _MIN_MEDIA_BYTES:
+            return None
+        if expected_total is not None and written < expected_total:
+            return None
+        dest = os.path.join(_DOWNLOAD_DIR, f"{stem}.{ext}")
+        os.replace(part_path, dest)
+        return dest
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return None
+    finally:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+
+
+async def _download_to_disk(stream_url: str, link: str, media_type: str) -> str | None:
+    stem = _local_cache_stem(link, media_type)
+    cached = _find_cached_media(stem, media_type)
+    if cached:
+        return cached
+    existing = _inflight_downloads.get(stem)
+    if existing is not None and not existing.done():
+        return await asyncio.shield(existing)
+    task = asyncio.create_task(_fetch_to_file(stream_url, stem, media_type))
+    _inflight_downloads[stem] = task
+    try:
+        return await asyncio.shield(task)
+    finally:
+        if _inflight_downloads.get(stem) is task and task.done():
+            _inflight_downloads.pop(stem, None)
+
+
 async def download_song(link: str) -> str | None:
     return await _api_stream_url(link, "audio")
 
@@ -783,6 +938,11 @@ class YouTubeAPI:
             if not vidid:
                 return
             await _api_resolve(vidid)
+            if _DOWNLOAD_FIRST:
+                media_type = "video" if video else "audio"
+                stream_url = await (download_video(self.base + vidid) if video else download_song(self.base + vidid))
+                if stream_url:
+                    await _download_to_disk(stream_url, self.base + vidid, media_type)
         except Exception:
             pass
 
@@ -800,13 +960,22 @@ class YouTubeAPI:
         if videoid:
             link = self.base + link
         try:
+            media_type = "video" if video else "audio"
+            if _DOWNLOAD_FIRST:
+                cached = _find_cached_media(_local_cache_stem(link, media_type), media_type)
+                if cached:
+                    return cached, True
             if video:
                 stream_url = await download_video(link)
             else:
                 stream_url = await download_song(link)
-            if stream_url:
-                return stream_url, True
-            return None, False
+            if not stream_url:
+                return None, False
+            if _DOWNLOAD_FIRST:
+                local_path = await _download_to_disk(stream_url, link, media_type)
+                if local_path:
+                    return local_path, True
+            return stream_url, True
         except Exception:
             return None, False
 
